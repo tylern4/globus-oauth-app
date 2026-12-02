@@ -3,7 +3,7 @@
 import json
 import os
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
 from dotenv import load_dotenv
@@ -22,6 +22,7 @@ REDIRECT_URI = os.environ.get(
     "GLOBUS_REDIRECT_URI", "http://localhost:8000/callback"
 ).strip()
 IDENTITY_PROVIDER = os.environ.get("GLOBUS_IDENTITY_PROVIDER", "").strip()
+REDIRECT_HOST = urlsplit(REDIRECT_URI).hostname or "localhost"
 
 app = Flask(__name__)
 app.config.update(
@@ -55,7 +56,7 @@ PAGE = """<!doctype html>
     <p class="error">{{ error }}</p>
     <p><a href="{{ url_for('index') }}">Back to the start</a></p>
   {% elif claims %}
-    <p>Logged in as <strong>{{ claims.get('preferred_username') or claims.get('email') or claims.get('sub') }}</strong>.</p>
+    <p>Logged in as <strong>{{ display_name }}</strong>.</p>
     <table>
       <tbody>
         {% for key, value in claims %}
@@ -96,6 +97,7 @@ def render_page(**overrides):
     context = {
         "claims": None,
         "configured": configured(),
+        "display_name": None,
         "error": None,
         "identity_provider": IDENTITY_PROVIDER,
     }
@@ -103,12 +105,35 @@ def render_page(**overrides):
     return render_template_string(PAGE, **context)
 
 
+@app.before_request
+def use_redirect_uri_host():
+    """Keep the session cookie on the same host as the OAuth redirect URI."""
+    request_host = urlsplit(request.url).hostname
+    if (
+        REDIRECT_HOST in {"localhost", "127.0.0.1"}
+        and request_host in {"localhost", "127.0.0.1"}
+        and request_host != REDIRECT_HOST
+    ):
+        parts = urlsplit(request.url)
+        netloc = REDIRECT_HOST
+        if parts.port:
+            netloc = f"{netloc}:{parts.port}"
+        return redirect(urlunsplit((parts.scheme, netloc, parts.path, parts.query, "")))
+    return None
+
+
 @app.get("/")
 def index():
     claims = claims_store.get(session.get("claims_id"))
+    display_name = None
     if claims:
+        display_name = (
+            claims.get("preferred_username")
+            or claims.get("email")
+            or claims.get("sub")
+        )
         claims = [(key, format_claim(value)) for key, value in sorted(claims.items())]
-    return render_page(claims=claims)
+    return render_page(claims=claims, display_name=display_name)
 
 
 @app.get("/login")
