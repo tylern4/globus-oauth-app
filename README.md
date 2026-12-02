@@ -128,6 +128,21 @@ The app reads environment variables first and then `.env`.
 | `FLASK_SECRET_KEY` | No | Random at startup | Signs the session cookie |
 | `HOST` | No | `127.0.0.1` | Bind address. Docker sets this to `0.0.0.0` |
 | `PORT` | No | `8000` | Bind port |
+| `LOG_LEVEL` | No | `INFO` | Logging verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
+
+## Logging
+
+The app logs each step of the OAuth flow to stderr: configuration, incoming
+requests, the authorize redirect, state validation, the token exchange,
+userinfo retrieval, session creation, and logout.
+
+Set `LOG_LEVEL=DEBUG` for more detail, including claim keys and request
+parameters. Authorization codes, OAuth state values, access tokens, and client
+secrets are never written to the logs.
+
+```sh
+LOG_LEVEL=DEBUG ./startup.sh
+```
 
 `.env` also stores `GLOBUS_PROJECT_ID`, `GLOBUS_PROJECT_NAME`, and
 `GLOBUS_CLIENT_NAME` so later setup runs can find the same resources. The app

@@ -1,8 +1,10 @@
 """A small Flask app that logs in with Globus Auth and shows the user's claims."""
 
 import json
+import logging
 import os
 import secrets
+import time
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
@@ -10,6 +12,14 @@ from dotenv import load_dotenv
 from flask import Flask, redirect, render_template_string, request, session, url_for
 
 load_dotenv()
+
+LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger("globus_oauth_app")
+logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
 AUTHORIZE_URL = "https://auth.globus.org/v2/oauth2/authorize"
 TOKEN_URL = "https://auth.globus.org/v2/oauth2/token"
@@ -78,6 +88,18 @@ PAGE = """<!doctype html>
 </html>
 """
 
+logger.info("Loaded configuration")
+logger.info("  client ID: %s", CLIENT_ID or "<not set>")
+logger.info("  client secret: %s", "set" if CLIENT_SECRET else "<not set>")
+logger.info("  redirect URI: %s", REDIRECT_URI)
+logger.info("  identity provider restriction: %s", IDENTITY_PROVIDER or "<none>")
+logger.info("  log level: %s", LOG_LEVEL)
+if not os.environ.get("FLASK_SECRET_KEY"):
+    logger.warning(
+        "FLASK_SECRET_KEY is not set; using a random key. "
+        "Sessions will not survive a restart."
+    )
+
 
 def configured():
     return bool(CLIENT_ID and CLIENT_SECRET)
@@ -102,7 +124,31 @@ def render_page(**overrides):
         "identity_provider": IDENTITY_PROVIDER,
     }
     context.update(overrides)
+    logger.debug(
+        "Rendering page (has_claims=%s, has_error=%s)",
+        bool(context["claims"]),
+        bool(context["error"]),
+    )
     return render_template_string(PAGE, **context)
+
+
+@app.before_request
+def log_request():
+    logger.info("--> %s %s (host=%s)", request.method, request.path, request.host)
+    if request.args:
+        safe_args = {
+            key: "<redacted>" if key in {"code", "state"} else value
+            for key, value in request.args.items()
+        }
+        logger.debug("Query parameters: %s", safe_args)
+
+
+@app.after_request
+def log_response(response):
+    logger.info(
+        "<-- %s %s %s", request.method, request.path, response.status_code
+    )
+    return response
 
 
 @app.before_request
@@ -118,13 +164,22 @@ def use_redirect_uri_host():
         netloc = REDIRECT_HOST
         if parts.port:
             netloc = f"{netloc}:{parts.port}"
-        return redirect(urlunsplit((parts.scheme, netloc, parts.path, parts.query, "")))
+        target = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
+        logger.info("Redirecting %s to %s to match redirect URI", request.url, target)
+        return redirect(target)
     return None
 
 
 @app.get("/")
 def index():
-    claims = claims_store.get(session.get("claims_id"))
+    claims_id = session.get("claims_id")
+    claims = claims_store.get(claims_id)
+    logger.info(
+        "Index requested (session=%s, logged_in=%s)",
+        f"{claims_id[:8]}..." if claims_id else "<none>",
+        bool(claims),
+    )
+
     display_name = None
     if claims:
         display_name = (
@@ -132,14 +187,26 @@ def index():
             or claims.get("email")
             or claims.get("sub")
         )
+        logger.debug(
+            "Rendering claims for sub=%s (keys=%s)",
+            claims.get("sub"),
+            sorted(claims.keys()),
+        )
         claims = [(key, format_claim(value)) for key, value in sorted(claims.items())]
     return render_page(claims=claims, display_name=display_name)
 
 
 @app.get("/login")
 def login():
+    logger.info("Login flow started")
     if not configured():
-        return render_page(error="GLOBUS_CLIENT_ID and GLOBUS_CLIENT_SECRET must be set."), 500
+        logger.error(
+            "Cannot start login: GLOBUS_CLIENT_ID or GLOBUS_CLIENT_SECRET is missing"
+        )
+        return (
+            render_page(error="GLOBUS_CLIENT_ID and GLOBUS_CLIENT_SECRET must be set."),
+            500,
+        )
 
     state = secrets.token_urlsafe(32)
     session["oauth_state"] = state
@@ -152,26 +219,55 @@ def login():
     }
     if IDENTITY_PROVIDER:
         params["session_required_single_domain"] = IDENTITY_PROVIDER
+
+    safe_params = {key: value for key, value in params.items() if key != "state"}
+    logger.info("Redirecting to Globus authorize: %s", safe_params)
+    logger.debug("OAuth state stored in session (prefix=%s...)", state[:8])
     return redirect(f"{AUTHORIZE_URL}?{urlencode(params)}")
 
 
 @app.get("/callback")
 def callback():
+    logger.info("OAuth callback received")
+
     error = request.args.get("error")
     if error:
         description = request.args.get("error_description") or error
+        logger.warning("Globus returned an OAuth error: %s", description)
         return render_page(error=f"Globus returned an error: {description}"), 400
 
     state = request.args.get("state", "")
     expected_state = session.pop("oauth_state", "")
-    if not state or not expected_state or not secrets.compare_digest(state, expected_state):
-        return render_page(error="The OAuth state did not match. Start the login again."), 400
+    logger.debug(
+        "State check (received=%s, expected=%s)",
+        bool(state),
+        bool(expected_state),
+    )
+    if (
+        not state
+        or not expected_state
+        or not secrets.compare_digest(state, expected_state)
+    ):
+        logger.warning(
+            "OAuth state validation failed (received=%s, expected=%s)",
+            bool(state),
+            bool(expected_state),
+        )
+        return (
+            render_page(error="The OAuth state did not match. Start the login again."),
+            400,
+        )
+    logger.info("OAuth state validated")
 
     code = request.args.get("code")
     if not code:
+        logger.warning("Callback did not include an authorization code")
         return render_page(error="Globus did not return an authorization code."), 400
+    logger.debug("Authorization code received (length=%d)", len(code))
 
     try:
+        logger.info("Exchanging authorization code at %s", TOKEN_URL)
+        started = time.monotonic()
         token_response = requests.post(
             TOKEN_URL,
             data={
@@ -182,36 +278,75 @@ def callback():
             auth=(CLIENT_ID, CLIENT_SECRET),
             timeout=30,
         )
+        logger.info(
+            "Token endpoint returned HTTP %s in %.2fs",
+            token_response.status_code,
+            time.monotonic() - started,
+        )
         token_response.raise_for_status()
-        access_token = token_response.json()["access_token"]
+        tokens = token_response.json()
+        logger.debug("Token response keys: %s", sorted(tokens.keys()))
+        access_token = tokens["access_token"]
+        logger.debug("Access token received (length=%d)", len(access_token))
 
+        logger.info("Fetching userinfo from %s", USERINFO_URL)
+        started = time.monotonic()
         userinfo_response = requests.get(
             USERINFO_URL,
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=30,
         )
+        logger.info(
+            "Userinfo endpoint returned HTTP %s in %.2fs",
+            userinfo_response.status_code,
+            time.monotonic() - started,
+        )
         userinfo_response.raise_for_status()
         claims = userinfo_response.json()
+        logger.info(
+            "Userinfo received (sub=%s, identity_provider=%s)",
+            claims.get("sub"),
+            claims.get("identity_provider"),
+        )
+        logger.debug("Userinfo claim keys: %s", sorted(claims.keys()))
     except requests.HTTPError as exc:
         detail = exc.response.text if exc.response is not None else str(exc)
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        logger.error("Globus HTTP request failed (status=%s): %s", status, detail)
         return render_page(error=f"Globus request failed: {detail}"), 502
     except (requests.RequestException, ValueError, KeyError) as exc:
+        logger.exception("Could not complete the Globus login: %s", exc)
         return render_page(error=f"Could not complete the Globus login: {exc}"), 502
 
     claims_id = secrets.token_urlsafe(24)
     claims_store[claims_id] = claims
     session["claims_id"] = claims_id
+    logger.info(
+        "Login complete for sub=%s (session=%s..., claims=%d, store_size=%d)",
+        claims.get("sub"),
+        claims_id[:8],
+        len(claims),
+        len(claims_store),
+    )
     return redirect(url_for("index"))
 
 
 @app.get("/logout")
 def logout():
-    claims_store.pop(session.get("claims_id"), None)
+    claims_id = session.get("claims_id")
+    removed = claims_store.pop(claims_id, None) is not None
     session.clear()
+    logger.info(
+        "Logout complete (session=%s, claims_removed=%s, store_size=%d)",
+        f"{claims_id[:8]}..." if claims_id else "<none>",
+        removed,
+        len(claims_store),
+    )
     return redirect(url_for("index"))
 
 
 if __name__ == "__main__":
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
+    logger.info("Starting Flask development server on http://%s:%s", host, port)
     app.run(host=host, port=port)
