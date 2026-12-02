@@ -13,9 +13,16 @@ fi
 uv sync
 
 if [[ ! -f .env ]]; then
-  uv run --no-sync python setup_env.py
+  if [[ "${1:-}" == "--reconfigure" ]]; then
+    shift
+  fi
+  uv run --no-sync python setup_env.py "$@"
 elif [[ "${1:-}" == "--reconfigure" ]]; then
-  uv run --no-sync python setup_env.py --force
+  shift
+  uv run --no-sync python setup_env.py --force "$@"
+elif [[ $# -gt 0 ]]; then
+  echo ".env already exists. Use ./startup.sh --reconfigure [options] to change it." >&2
+  exit 1
 fi
 
 exec uv run --no-sync python app.py

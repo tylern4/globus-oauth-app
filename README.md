@@ -12,11 +12,16 @@ not have it, then run:
 ./startup.sh
 ```
 
-The first run installs Python 3.13 and the dependencies, asks for a Globus
-client ID and secret, writes `.env`, and starts the app. Open
-http://localhost:8000 afterward.
+The first run installs Python 3.13 and the dependencies, then opens your browser
+so you can log in to Globus. After that, the setup script uses the Globus SDK
+to create a project, create a confidential client inside that project, generate
+a client secret, and write `.env`. The app starts when setup finishes. Open
+http://localhost:8000.
 
-To change the saved credentials later:
+You do not need to click through the Globus developer console. The browser is
+only used for login and consent.
+
+To change the saved configuration later:
 
 ```sh
 ./startup.sh --reconfigure
@@ -30,32 +35,66 @@ uv run python setup_env.py
 uv run python app.py
 ```
 
-## Set up the Globus client
+## What the setup script creates
 
-The setup script opens the
-[Globus developer console](https://app.globus.org/settings/developers) for you.
-In that console:
+`setup_env.py` uses the Globus SDK's `manage_projects` scope. It works in this
+order:
 
-1. Create or select a project.
-2. Add a confidential client.
-3. Add `http://localhost:8000/callback` as a redirect URI.
-4. Copy the client ID and create a client secret.
+1. Find or create a project. The default name is `Globus OAuth App`.
+2. Find or create a confidential client in that project. The default name is
+   `globus-oauth-app`.
+3. Add `http://localhost:8000/callback` to the client's redirect URIs.
+4. Create a client secret and save it in `.env`.
 
-The app requests the `openid profile email` scopes. The redirect URI in `.env`
-must match the one registered in Globus exactly.
+Running setup again reuses the saved project, client, and secret. Use
+`--rotate-secret` to generate a new secret.
+
+Useful options:
+
+```sh
+# Use a different project or client name
+uv run python setup_env.py --project-name "My Project" --client-name "My App"
+
+# Use an existing project
+uv run python setup_env.py --project-id PROJECT_UUID
+
+# Use a different redirect URI
+uv run python setup_env.py --redirect-uri https://example.org/callback
+
+# Log in without a local browser, for example over SSH
+uv run python setup_env.py --login-flow command-line
+```
+
+The setup login uses the Globus SDK tutorial client by default. To use your own
+native client for that login, set `GLOBUS_SETUP_CLIENT_ID` or pass
+`--setup-client-id`.
+
+If you already have a client ID and secret, skip the SDK and enter them:
+
+```sh
+uv run python setup_env.py --manual
+```
+
+You can also pass `--client-id` and `--client-secret` directly.
 
 ## Limit access to one identity provider
 
 Some sites only want users who log in through a particular provider, such as
-NERSC. Pass the provider domain to the setup script:
+NERSC. Pass the provider domain on the first run:
+
+```sh
+./startup.sh --identity-provider nersc.gov
+```
+
+Or apply it to an existing setup:
 
 ```sh
 uv run python setup_env.py --force --identity-provider nersc.gov
 ```
 
-Or set `GLOBUS_IDENTITY_PROVIDER=nersc.gov` in `.env`. The app adds this value
-as Globus's `session_required_single_domain` parameter, so users must
-authenticate with an identity from that domain.
+You can also set `GLOBUS_IDENTITY_PROVIDER=nersc.gov` in `.env`. The app adds
+this value as Globus's `session_required_single_domain` parameter, so users
+must authenticate with an identity from that domain.
 
 ## Run it in Docker
 
@@ -82,13 +121,17 @@ The app reads environment variables first and then `.env`.
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `GLOBUS_CLIENT_ID` | Yes | | Client ID from the Globus developer console |
+| `GLOBUS_CLIENT_ID` | Yes | | Client ID created by `setup_env.py` |
 | `GLOBUS_CLIENT_SECRET` | Yes | | Client secret for that client |
 | `GLOBUS_REDIRECT_URI` | No | `http://localhost:8000/callback` | Registered OAuth callback |
 | `GLOBUS_IDENTITY_PROVIDER` | No | | Domain required at login, such as `nersc.gov` |
 | `FLASK_SECRET_KEY` | No | Random at startup | Signs the session cookie |
 | `HOST` | No | `127.0.0.1` | Bind address. Docker sets this to `0.0.0.0` |
 | `PORT` | No | `8000` | Bind port |
+
+`.env` also stores `GLOBUS_PROJECT_ID`, `GLOBUS_PROJECT_NAME`, and
+`GLOBUS_CLIENT_NAME` so later setup runs can find the same resources. The app
+ignores those three values.
 
 `.env` is ignored by git. Keep the client secret private.
 
