@@ -36,7 +36,7 @@ import requests
 BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
 DEFAULT_REDIRECT_URI = "http://localhost:8000/callback"
-DEFAULT_APP_NAME = "GitHub OAuth App"
+DEFAULT_APP_NAME = "Flask OAuth Login"
 DEFAULT_SETUP_PORT = 8999
 SETUP_TIMEOUT = 600  # seconds to wait for the browser flow
 
