@@ -313,7 +313,6 @@ dependencies = [
     { name = "flask" },
     { name = "globus-sdk" },
     { name = "python-dotenv" },
-    { name = "requests" },
 ]
 
 [package.metadata]
@@ -321,7 +320,6 @@ requires-dist = [
     { name = "flask", specifier = ">=3.1,<4" },
     { name = "globus-sdk", specifier = ">=4,<5" },
     { name = "python-dotenv", specifier = ">=1.0,<2" },
-    { name = "requests", specifier = ">=2.32,<3" },
 ]
 
 [[package]]

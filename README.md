@@ -1,7 +1,8 @@
 # Globus OAuth app
 
 A small Flask app that logs users in with Globus Auth and shows the claims
-returned by Globus in a table. It uses Python 3.13 and uv.
+returned by Globus in a table. The app and the setup script both use the Globus
+SDK. The project uses Python 3.13 and uv.
 
 ## Run it locally
 
@@ -138,7 +139,8 @@ userinfo retrieval, session creation, and logout.
 
 Set `LOG_LEVEL=DEBUG` for more detail, including claim keys and request
 parameters. Authorization codes, OAuth state values, access tokens, and client
-secrets are never written to the logs.
+secrets are never written to the logs. The SDK's own logger stays at WARNING
+because its debug output includes the full OAuth state.
 
 ```sh
 LOG_LEVEL=DEBUG ./startup.sh

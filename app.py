@@ -5,9 +5,9 @@ import logging
 import os
 import secrets
 import time
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
-import requests
+import globus_sdk
 from dotenv import load_dotenv
 from flask import Flask, redirect, render_template_string, request, session, url_for
 
@@ -20,10 +20,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("globus_oauth_app")
 logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
+# The SDK logs full OAuth state values at DEBUG, so keep its logger quieter.
+logging.getLogger("globus_sdk").setLevel(logging.WARNING)
 
-AUTHORIZE_URL = "https://auth.globus.org/v2/oauth2/authorize"
-TOKEN_URL = "https://auth.globus.org/v2/oauth2/token"
-USERINFO_URL = "https://auth.globus.org/v2/oauth2/userinfo"
 SCOPES = "openid profile email"
 
 CLIENT_ID = os.environ.get("GLOBUS_CLIENT_ID", "").strip()
@@ -103,6 +102,15 @@ if not os.environ.get("FLASK_SECRET_KEY"):
 
 def configured():
     return bool(CLIENT_ID and CLIENT_SECRET)
+
+
+def load_app_client():
+    """Build the SDK client for this app's confidential-client OAuth flow."""
+    return globus_sdk.ConfidentialAppAuthClient(
+        CLIENT_ID,
+        CLIENT_SECRET,
+        app_name="globus-oauth-app",
+    )
 
 
 def format_claim(value):
@@ -210,20 +218,29 @@ def login():
 
     state = secrets.token_urlsafe(32)
     session["oauth_state"] = state
-    params = {
-        "client_id": CLIENT_ID,
-        "redirect_uri": REDIRECT_URI,
-        "response_type": "code",
-        "scope": SCOPES,
-        "state": state,
-    }
-    if IDENTITY_PROVIDER:
-        params["session_required_single_domain"] = IDENTITY_PROVIDER
 
-    safe_params = {key: value for key, value in params.items() if key != "state"}
-    logger.info("Redirecting to Globus authorize: %s", safe_params)
-    logger.debug("OAuth state stored in session (prefix=%s...)", state[:8])
-    return redirect(f"{AUTHORIZE_URL}?{urlencode(params)}")
+    client = load_app_client()
+    client.oauth2_start_flow(
+        redirect_uri=REDIRECT_URI,
+        requested_scopes=SCOPES,
+        state=state,
+    )
+    if IDENTITY_PROVIDER:
+        authorize_url = client.oauth2_get_authorize_url(
+            session_required_single_domain=IDENTITY_PROVIDER
+        )
+    else:
+        authorize_url = client.oauth2_get_authorize_url()
+
+    logger.info(
+        "Redirecting to Globus authorize (client_id=%s, redirect_uri=%s, "
+        "scope=%s, identity_provider=%s)",
+        CLIENT_ID,
+        REDIRECT_URI,
+        SCOPES,
+        IDENTITY_PROVIDER or "<none>",
+    )
+    return redirect(authorize_url)
 
 
 @app.get("/callback")
@@ -266,56 +283,62 @@ def callback():
     logger.debug("Authorization code received (length=%d)", len(code))
 
     try:
-        logger.info("Exchanging authorization code at %s", TOKEN_URL)
+        client = load_app_client()
+        client.oauth2_start_flow(
+            redirect_uri=REDIRECT_URI,
+            requested_scopes=SCOPES,
+            state=expected_state,
+        )
+
+        logger.info("Exchanging authorization code with the Globus SDK")
         started = time.monotonic()
-        token_response = requests.post(
-            TOKEN_URL,
-            data={
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": REDIRECT_URI,
-            },
-            auth=(CLIENT_ID, CLIENT_SECRET),
-            timeout=30,
-        )
+        tokens = client.oauth2_exchange_code_for_tokens(code)
         logger.info(
-            "Token endpoint returned HTTP %s in %.2fs",
-            token_response.status_code,
+            "Token exchange completed in %.2fs (HTTP %s)",
             time.monotonic() - started,
+            tokens.http_status,
         )
-        token_response.raise_for_status()
-        tokens = token_response.json()
-        logger.debug("Token response keys: %s", sorted(tokens.keys()))
-        access_token = tokens["access_token"]
+        logger.debug(
+            "Token response resource servers: %s",
+            sorted(tokens.by_resource_server.keys()),
+        )
+
+        token_data = tokens.by_resource_server.get("auth.globus.org")
+        if token_data:
+            access_token = token_data["access_token"]
+        else:
+            access_token = tokens.data["access_token"]
         logger.debug("Access token received (length=%d)", len(access_token))
 
-        logger.info("Fetching userinfo from %s", USERINFO_URL)
+        logger.info("Fetching userinfo with the Globus SDK")
         started = time.monotonic()
-        userinfo_response = requests.get(
-            USERINFO_URL,
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=30,
+        userinfo_client = globus_sdk.AuthClient(
+            authorizer=globus_sdk.AccessTokenAuthorizer(access_token),
+            app_name="globus-oauth-app",
         )
+        claims = userinfo_client.userinfo().data
         logger.info(
-            "Userinfo endpoint returned HTTP %s in %.2fs",
-            userinfo_response.status_code,
-            time.monotonic() - started,
+            "Userinfo request completed in %.2fs", time.monotonic() - started
         )
-        userinfo_response.raise_for_status()
-        claims = userinfo_response.json()
         logger.info(
             "Userinfo received (sub=%s, identity_provider=%s)",
             claims.get("sub"),
             claims.get("identity_provider"),
         )
         logger.debug("Userinfo claim keys: %s", sorted(claims.keys()))
-    except requests.HTTPError as exc:
-        detail = exc.response.text if exc.response is not None else str(exc)
-        status = exc.response.status_code if exc.response is not None else "unknown"
-        logger.error("Globus HTTP request failed (status=%s): %s", status, detail)
-        return render_page(error=f"Globus request failed: {detail}"), 502
-    except (requests.RequestException, ValueError, KeyError) as exc:
-        logger.exception("Could not complete the Globus login: %s", exc)
+    except globus_sdk.GlobusAPIError as exc:
+        logger.error(
+            "Globus API error (status=%s, code=%s): %s",
+            exc.http_status,
+            exc.code,
+            exc,
+        )
+        return render_page(error=f"Globus request failed: {exc}"), 502
+    except globus_sdk.GlobusError as exc:
+        logger.exception("Globus SDK error: %s", exc)
+        return render_page(error=f"Could not complete the Globus login: {exc}"), 502
+    except (KeyError, ValueError) as exc:
+        logger.exception("Unexpected response from Globus: %s", exc)
         return render_page(error=f"Could not complete the Globus login: {exc}"), 502
 
     claims_id = secrets.token_urlsafe(24)
