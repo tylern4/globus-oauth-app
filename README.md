@@ -73,16 +73,13 @@ uv run python setup_env.py --login-flow command-line
 ```
 
 The setup login uses the Globus SDK tutorial client by default. To use your own
-native client for that login, set `GLOBUS_SETUP_CLIENT_ID` or pass
-`--setup-client-id`.
+native client for that login instead, set `GLOBUS_SETUP_CLIENT_ID`.
 
-If you already have a client ID and secret, skip the SDK and enter them:
+If you already have a client ID and secret, skip the SDK entirely:
 
 ```sh
-uv run python setup_env.py --manual
+uv run python setup_env.py --client-id CLIENT_ID --client-secret SECRET
 ```
-
-You can also pass `--client-id` and `--client-secret` directly.
 
 ## Limit access to one identity provider
 
