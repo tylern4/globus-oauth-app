@@ -1,10 +1,14 @@
 # Globus OAuth app
 
-A small Flask app that logs users in with Globus Auth and shows the claims
-returned by Globus in a table. It is meant to be copied: the OAuth flow is
-generic, and the demo pages at the bottom of `app.py` are where you add your
-own. The app and the setup script both use the Globus SDK. The project uses
-Python 3.13 and uv.
+> **TL;DR** — Run `./startup.sh`, follow the browser login, and open
+> http://localhost:8000 to see your Globus claims in a table. Setup creates the
+> Globus project, client, and secret for you; no clicking around the developer
+> console. To make pages members-only, add `@login_required` to the route
+> (see "Adapt it to your app" below).
+
+It is meant to be copied: the OAuth flow in `app.py` is generic, and the demo
+pages at the bottom are where you add your own. The app and the setup script
+both use the Globus SDK. The project uses Python 3.13 and uv.
 
 ## Run it locally
 
