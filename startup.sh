@@ -52,12 +52,13 @@ if [[ ! -f .env ]]; then
     shift
   fi
   "${PYRUN[@]}" setup_env.py "$@"
-elif [[ "${1:-}" == "--reconfigure" ]]; then
-  shift
-  "${PYRUN[@]}" setup_env.py --force "$@"
 elif [[ $# -gt 0 ]]; then
-  echo ".env already exists. Use ./startup.sh --reconfigure [options] to change it." >&2
-  exit 1
+  # Setup options (with or without --reconfigure) update the saved
+  # configuration, e.g. --redirect-uri, --identity-provider, --rotate-secret.
+  if [[ "${1:-}" == "--reconfigure" ]]; then
+    shift
+  fi
+  "${PYRUN[@]}" setup_env.py --force "$@"
 fi
 
 exec "${PYRUN[@]}" app.py

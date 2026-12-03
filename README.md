@@ -28,10 +28,18 @@ No uv on the machine? The script falls back to a regular virtual environment:
 it creates `.venv` with `python3` (3.13 or newer must already be installed)
 and installs the dependencies from `requirements.txt`.
 
-To change the saved configuration later:
+To change the saved configuration later, pass setup options directly (this
+reruns setup and rewrites `.env`, reusing your project, client, and secret):
 
 ```sh
+# Revisit setup
 ./startup.sh --reconfigure
+
+# Switch the app's callback URL, e.g. when moving to a server
+./startup.sh --redirect-uri https://your.server/callback
+
+# Make a new client secret
+./startup.sh --rotate-secret
 ```
 
 You can also run the steps yourself:
@@ -65,7 +73,7 @@ uv run python setup_env.py --project-name "My Project" --client-name "My App"
 # Use an existing project
 uv run python setup_env.py --project-id PROJECT_UUID
 
-# Use a different redirect URI
+# Register and use a different callback URL, e.g. when moving to a server
 uv run python setup_env.py --redirect-uri https://example.org/callback
 
 # Log in without a local browser, for example over SSH
@@ -229,6 +237,42 @@ docker compose up --build
 The container listens on port 8000. The redirect URI stays
 `http://localhost:8000/callback`, which is where your browser reaches the
 published port.
+
+## Move it to a server
+
+The callback URL is the only thing tying the app to localhost. To move it,
+register and use the server's URL:
+
+```sh
+./startup.sh --redirect-uri https://your.server/callback
+```
+
+This reuses the same Globus project and client, adds the new URL to the
+client's registered redirect URIs, writes `.env`, and starts the app. The old
+`localhost` callback stays registered, so you can keep testing locally by
+switching `GLOBUS_REDIRECT_URI` back (run the same command with the localhost
+URL, or edit `.env`).
+
+On a headless server, log in from a browser on another machine:
+
+```sh
+./startup.sh --login-flow command-line --redirect-uri https://your.server/callback
+```
+
+Worth knowing:
+
+- Use an `https://` callback. Globus only redirects to plain `http://` on
+  localhost, so terminate TLS at a reverse proxy (nginx, Caddy, Traefik) or a
+  load balancer and forward requests to the app.
+- Users must visit the app on the same host the callback uses, so cookies and
+  OAuth redirects line up. Behind a proxy the default `HOST=127.0.0.1` is
+  right; exposed directly, set `HOST=0.0.0.0`.
+- Copying your working `.env` to the server (with `scp`, it holds a secret)
+  keeps the same client secret and `FLASK_SECRET_KEY`. Otherwise the first
+  setup run there creates a new secret; the old one keeps working until you
+  remove it in the Globus developer console.
+- Run a production WSGI server rather than Flask's development server (see
+  "Change these before sharing or deploying").
 
 ## Configuration
 

@@ -168,10 +168,12 @@ def find_or_create_client(auth_client, project_id, client_name, redirect_uri):
                 f"The existing client {client_name!r} is not a confidential "
                 "client. Use --client-name to pick a different name."
             )
-        # Make sure the callback URL is registered, e.g. after a URI change.
+        # Make sure the callback URL is registered, e.g. after moving the
+        # app from localhost to a server.
         if redirect_uri not in (client.get("redirect_uris") or []):
             redirect_uris = list(client.get("redirect_uris") or []) + [redirect_uri]
             auth_client.update_client(client["id"], redirect_uris=redirect_uris)
+            print(f"Added redirect URI {redirect_uri} to client {client_name!r}.")
         return client, False
 
     response = auth_client.create_client(
@@ -366,6 +368,7 @@ def main():
     )
 
     print(f"\nWrote {ENV_FILE}")
+    print(f"Callback URL: {redirect_uri}")
     if config["project_id"]:
         print(
             f"{'Created' if config['created_project'] else 'Using'} project: "
@@ -385,7 +388,7 @@ def main():
         print(f"Logins are restricted to the {identity_provider} identity provider.")
     else:
         print("Logins may use any Globus identity provider.")
-    print("Start the app with ./startup.sh and open http://localhost:8000")
+    print(f"Start the app with ./startup.sh and open {parsed.scheme}://{parsed.netloc}")
 
 
 if __name__ == "__main__":
