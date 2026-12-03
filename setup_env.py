@@ -186,6 +186,8 @@ def update_callback_urls(app_id, private_key_b64, callback_urls):
 
 def build_manifest(app_name, homepage, redirect_uri, setup_port):
     """The GitHub App configuration the registration page is pre-filled with."""
+    # GitHub rejects the manifest outright when the name is empty.
+    app_name = app_name or DEFAULT_APP_NAME
     return {
         "name": app_name,
         "description": "OAuth login for a small Flask app",
@@ -305,11 +307,11 @@ class SetupHandler(http.server.BaseHTTPRequestHandler):
         print(f"[setup] {format % args}")
 
 
-def setup_with_browser(args, redirect_uri):
+def setup_with_browser(args, app_name, redirect_uri):
     """Run the manifest flow; return the new app's credentials from GitHub."""
     parts = urllib.parse.urlsplit(redirect_uri)
     homepage = f"{parts.scheme}://{parts.netloc}"
-    manifest = build_manifest(args.app_name, homepage, redirect_uri, args.setup_port)
+    manifest = build_manifest(app_name, homepage, redirect_uri, args.setup_port)
     flow = SetupFlow(secrets.token_urlsafe(32), manifest)
 
     handler = type("BoundHandler", (SetupHandler,), {"flow": flow})
@@ -433,7 +435,7 @@ def main():
     saved_client_id = existing.get("GITHUB_CLIENT_ID", "")
     saved_client_secret = existing.get("GITHUB_CLIENT_SECRET", "")
     saved_redirect_uri = existing.get("GITHUB_REDIRECT_URI", "")
-    app_name = existing.get("GITHUB_APP_NAME", "") or DEFAULT_APP_NAME
+    app_name = args.app_name or existing.get("GITHUB_APP_NAME", "") or DEFAULT_APP_NAME
     app_slug = existing.get("GITHUB_APP_SLUG", "")
     app_id = existing.get("GITHUB_APP_ID", "")
     private_key_b64 = existing.get("GITHUB_APP_PRIVATE_KEY", "")
@@ -447,13 +449,12 @@ def main():
         if not (client_id and client_secret):
             sys.exit("Manual setup needs both --client-id and --client-secret.")
         credentials = {"client_id": client_id, "client_secret": client_secret}
-        app_name = args.app_name or app_name
     elif saved_client_id and saved_client_secret and not args.force:
         mode = "update"
         credentials = {"client_id": saved_client_id, "client_secret": saved_client_secret}
     else:
         mode = "new"
-        data = setup_with_browser(args, redirect_uri)
+        data = setup_with_browser(args, app_name, redirect_uri)
         credentials = {
             "client_id": data.get("client_id", ""),
             "client_secret": data.get("client_secret", ""),
