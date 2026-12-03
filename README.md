@@ -24,6 +24,10 @@ http://localhost:8000.
 You do not need to click through the Globus developer console. The browser is
 only used for login and consent.
 
+No uv on the machine? The script falls back to a regular virtual environment:
+it creates `.venv` with `python3` (3.13 or newer must already be installed)
+and installs the dependencies from `requirements.txt`.
+
 To change the saved configuration later:
 
 ```sh

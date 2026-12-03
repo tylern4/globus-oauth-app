@@ -1,0 +1,5 @@
+# Fallback dependency list, used by startup.sh only when uv is not installed.
+# Keep in sync with pyproject.toml (uv installs from pyproject.toml/uv.lock).
+flask>=3.1,<4
+globus-sdk>=4,<5
+python-dotenv>=1.0,<2
