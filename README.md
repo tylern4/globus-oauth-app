@@ -68,7 +68,8 @@ It works in this order:
 
 1. Serve a local page that hands GitHub a pre-filled registration form
    (callback URL `http://localhost:8000/callback`, no permissions, webhooks
-   off).
+   off — the form points the webhook field at a public placeholder, since
+   GitHub rejects `localhost` there even for disabled webhooks).
 2. Receive the one-time code after you click **Create GitHub App**, and trade
    it for the new app's client ID, client secret, and private key.
 3. Save everything in `.env`, including the private key (base64-encoded), so

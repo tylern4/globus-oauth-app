@@ -188,12 +188,19 @@ def build_manifest(app_name, homepage, redirect_uri, setup_port):
     """The GitHub App configuration the registration page is pre-filled with."""
     # GitHub rejects the manifest outright when the name is empty.
     app_name = app_name or DEFAULT_APP_NAME
+    # GitHub requires a webhook URL that is reachable from the public
+    # Internet, even with webhooks turned off. This app never receives
+    # webhooks, so point the field at a harmless public URL when the app
+    # itself is only reachable on localhost.
+    hook_url = homepage
+    if urllib.parse.urlsplit(hook_url).hostname in ("localhost", "127.0.0.1", "::1"):
+        hook_url = "https://example.com"
     return {
         "name": app_name,
         "description": "OAuth login for a small Flask app",
         "url": homepage,
-        # GitHub requires a webhook URL even when webhooks are off.
-        "hook_attributes": {"url": homepage, "active": False},
+        # Webhooks stay off; the URL only has to exist and be public.
+        "hook_attributes": {"url": hook_url, "active": False},
         # Where GitHub sends the one-time code after the app is created.
         "redirect_url": f"http://localhost:{setup_port}/setup/done",
         # The callback URLs the finished app may redirect users to.
