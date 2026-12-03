@@ -78,6 +78,9 @@ AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
 USER_URL = "https://api.github.com/user"
 USER_ORGS_URL = "https://api.github.com/user/orgs"
+# Used at logout to revoke the app's grant, so GitHub does not silently
+# re-approve the next login.
+REVOKE_GRANT_URL = "https://api.github.com/applications/{client_id}/grant"
 REQUEST_TIMEOUT = 30  # seconds, for every call to GitHub
 
 # ---------------------------------------------------------------------------
@@ -293,6 +296,14 @@ def log_request():
 @app.after_request
 def log_response(response):
     logger.info("<-- %s %s %s", request.method, request.path, response.status_code)
+    return response
+
+
+@app.after_request
+def no_store(response):
+    """Pages must be re-fetched: a members-only page must not survive a
+    logout in the browser's cache."""
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -518,9 +529,47 @@ def callback():
     return redirect(next_path)
 
 
+def revoke_grant(access_token):
+    """Revoke this app's authorization (grant) for the user.
+
+    GitHub remembers grants: without this, the next login is approved
+    silently (the user is still signed in to github.com), which makes
+    logout look like it did nothing. Basic auth with the app's client ID
+    and secret is required for this endpoint.
+    """
+    response = requests.delete(
+        REVOKE_GRANT_URL.format(client_id=CLIENT_ID),
+        auth=(CLIENT_ID, CLIENT_SECRET),
+        json={"access_token": access_token},
+        timeout=REQUEST_TIMEOUT,
+    )
+    response.raise_for_status()
+
+
 @app.get("/logout")
 def logout():
-    """Forget the login for this browser. GitHub itself is not signed out."""
+    """Forget the login for this browser and revoke the app's grant.
+
+    GitHub itself is not signed out, but the next login shows GitHub's
+    consent screen again instead of being approved silently.
+    """
+    login = current_login()
+    access_token = (login or {}).get("access_token")
+    if access_token and configured():
+        try:
+            started = time.monotonic()
+            revoke_grant(access_token)
+            logger.info(
+                "Revoked the app's GitHub grant in %.2fs; "
+                "the next login will ask for consent again.",
+                time.monotonic() - started,
+            )
+        except requests.RequestException as exc:
+            logger.warning(
+                "Could not revoke the GitHub grant (%s); "
+                "the next login may be approved without asking.",
+                exc,
+            )
     claims_id = session.get("claims_id")
     removed = logins.pop(claims_id, None) is not None
     session.clear()

@@ -217,6 +217,21 @@ page (`https://github.com/settings/apps/SLUG`) — the
 [REST API docs](https://docs.github.com/en/rest) say which permission each
 endpoint needs.
 
+### What logout does
+
+`/logout` clears the local session and then, best effort, revokes the app's
+grant on GitHub. The revocation matters: GitHub remembers which users
+approved your app, and it approves the next login silently — so without it,
+visiting a members-only page right after logging out signs you straight back
+in and logout looks like it did nothing. After a revoked logout, the next
+login shows GitHub's consent screen again. GitHub's own login (the
+github.com session in the browser) is never touched. Pages are also sent
+with `Cache-Control: no-store`, so the browser cannot show a members-only
+page from its cache after a logout.
+
+If you would rather keep GitHub's silent re-login, delete the
+`revoke_grant` call from the `/logout` route.
+
 ### Change these before sharing or deploying
 
 - Set `FLASK_SECRET_KEY`
@@ -316,7 +331,8 @@ session key, and the app's private key.
 
 The app logs each step of the OAuth flow to stderr: configuration, incoming
 requests, the authorize redirect, state validation, the token exchange, user
-info retrieval, session creation, and logout.
+info retrieval, session creation, and logout (including the grant revocation
+on GitHub).
 
 Set `LOG_LEVEL=DEBUG` for more detail, including profile keys and request
 parameters. Authorization codes, OAuth state values, access tokens, and client
