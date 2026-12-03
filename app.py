@@ -1,17 +1,23 @@
-"""A tiny Flask app that logs users in with Globus and shows their claims.
+"""A tiny Flask app that logs users in with GitHub and shows their info.
 
 Everything is in this one file so it is easy to copy and adapt. The flow:
 
-1. ``/login``    sends the browser to Globus to sign in.
-2. ``/callback`` is where Globus sends the user back. It checks the ``state``
-   parameter, trades the one-time ``code`` for tokens, and fetches the user's
-   claims (who they are) from the userinfo endpoint.
-3. ``/``         shows the claims in a table, or a login link when signed out.
+1. ``/login``    sends the browser to GitHub to sign in.
+2. ``/callback`` is where GitHub sends the user back. It checks the ``state``
+   parameter, trades the one-time ``code`` for an access token, and fetches
+   the user's profile from the GitHub API.
+3. ``/``         shows the profile in a table, or a login link when signed out.
 4. ``/private``  is an example page only logged-in users can see.
 
 To protect pages in your own app you only need the ``login_required``
-decorator and the ``current_claims()`` helper below. The README's
+decorator and the ``current_user()`` helper below. The README's
 "Adapt it to your app" section has ready-made recipes.
+
+The OAuth calls are plain HTTPS requests to GitHub's documented endpoints:
+
+- authorize: https://github.com/login/oauth/authorize
+- token:     https://github.com/login/oauth/access_token
+- user:      https://api.github.com/user
 """
 
 import functools
@@ -20,9 +26,9 @@ import logging
 import os
 import secrets
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
-import globus_sdk
+import requests
 from dotenv import load_dotenv
 from flask import Flask, redirect, render_template_string, request, session, url_for
 from markupsafe import escape
@@ -39,37 +45,40 @@ logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-logger = logging.getLogger("globus_oauth_app")
-logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
-# The SDK's own DEBUG log prints the full OAuth state value, so keep its
-# logger at WARNING even when this app logs at DEBUG.
-logging.getLogger("globus_sdk").setLevel(logging.WARNING)
+logger = logging.getLogger("github_oauth_app")
 
 # ---------------------------------------------------------------------------
 # Configuration -- from the environment or .env (see .env.example)
 # ---------------------------------------------------------------------------
 
-# What the user is asked to consent to. "openid profile email" is enough to
-# identify someone. Add more scopes to call other Globus APIs; see
-# "Call other Globus APIs" in the README.
-SCOPES = "openid profile email"
+# What plain OAuth Apps ask the user to consent to. GitHub Apps ignore this
+# (their access is defined by the app's permissions); "read:user" identifies
+# someone. See "Adapt it to your app" in the README for more scopes.
+SCOPES = "read:user"
 
-# Credentials of the confidential client created by setup_env.py.
-CLIENT_ID = os.environ.get("GLOBUS_CLIENT_ID", "").strip()
-CLIENT_SECRET = os.environ.get("GLOBUS_CLIENT_SECRET", "").strip()
+# Credentials of the OAuth app or GitHub App created by setup_env.py.
+CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "").strip()
+CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "").strip()
 
-# Where Globus sends the user back after login. Must match a redirect URI
-# registered on the client exactly.
+# Where GitHub sends the user back after login. Must match a callback URL
+# registered on the app.
 REDIRECT_URI = os.environ.get(
-    "GLOBUS_REDIRECT_URI", "http://localhost:8000/callback"
+    "GITHUB_REDIRECT_URI", "http://localhost:8000/callback"
 ).strip()
 
-# Optional: only allow logins from one identity provider, e.g. "nersc.gov".
-IDENTITY_PROVIDER = os.environ.get("GLOBUS_IDENTITY_PROVIDER", "").strip()
+# Optional: only allow members of one GitHub organization, e.g. "lbl-sis".
+GITHUB_ORG = os.environ.get("GITHUB_ORG", "").strip()
 
-# Browsers keep cookies per host, and Globus redirects to REDIRECT_HOST, so
+# Browsers keep cookies per host, and GitHub redirects to REDIRECT_HOST, so
 # the app keeps the user on that host (see the before_request handler below).
 REDIRECT_HOST = urlsplit(REDIRECT_URI).hostname or "localhost"
+
+# GitHub's OAuth and API endpoints.
+AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
+TOKEN_URL = "https://github.com/login/oauth/access_token"
+USER_URL = "https://api.github.com/user"
+USER_ORGS_URL = "https://api.github.com/user/orgs"
+REQUEST_TIMEOUT = 30  # seconds, for every call to GitHub
 
 # ---------------------------------------------------------------------------
 # Flask app and login storage
@@ -85,15 +94,13 @@ app.config.update(
 )
 
 # Each login is kept in memory, keyed by a random id stored in the session
-# cookie (the claims can be bigger than a cookie may hold):
+# cookie (the user info can be bigger than a cookie may hold):
 #
-#     logins[claims_id] = {
-#         "claims": {...},  # what / displays
-#         "tokens": {...},  # access token(s) for Globus APIs, by resource server
-#     }
+#     logins[claims_id] = {"user": {...}, "access_token": "..."}
 #
-# Memory-only storage means a restart signs everyone out. For anything real,
-# replace this dict with a database (or store small claims in the session).
+# The user info is what / displays; the access token can be reused to call
+# the GitHub API. Memory-only storage means a restart signs everyone out.
+# For anything real, replace this dict with a database.
 logins = {}
 
 # ---------------------------------------------------------------------------
@@ -105,7 +112,7 @@ PAGE = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Globus login</title>
+  <title>GitHub login</title>
   <style>
     body { font-family: sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
     table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
@@ -113,18 +120,22 @@ PAGE = """<!doctype html>
     th { width: 18rem; }
     td { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
     .error { color: #8b0000; }
+    .avatar { width: 3rem; height: 3rem; border-radius: 50%; vertical-align: middle; }
   </style>
 </head>
 <body>
-  <h1>Globus login</h1>
+  <h1>GitHub login</h1>
   {% if error %}
     <p class="error">{{ error }}</p>
     <p><a href="{{ url_for('index') }}">Back to the start</a></p>
-  {% elif claims %}
-    <p>Logged in as <strong>{{ display_name }}</strong>.</p>
+  {% elif user %}
+    <p>
+      {% if avatar_url %}<img class="avatar" src="{{ avatar_url }}" alt=""> {% endif %}
+      Logged in as <strong>{{ display_name }}</strong>.
+    </p>
     <table>
       <tbody>
-        {% for key, value in claims %}
+        {% for key, value in user %}
           <tr><th>{{ key }}</th><td>{{ value }}</td></tr>
         {% endfor %}
       </tbody>
@@ -134,12 +145,12 @@ PAGE = """<!doctype html>
       <a href="{{ url_for('logout') }}">Log out</a>
     </p>
   {% elif not configured %}
-    <p>This app has no Globus client configured.</p>
+    <p>This app has no GitHub OAuth app configured.</p>
     <p>Run <code>python setup_env.py</code> or <code>./startup.sh</code>, then restart the app.</p>
   {% else %}
-    <p><a href="{{ url_for('login') }}">Log in with Globus</a></p>
-    {% if identity_provider %}
-      <p>Login is restricted to the <strong>{{ identity_provider }}</strong> identity provider.</p>
+    <p><a href="{{ url_for('login') }}">Log in with GitHub</a></p>
+    {% if github_org %}
+      <p>Login is restricted to members of the <strong>{{ github_org }}</strong> organization.</p>
     {% endif %}
   {% endif %}
 </body>
@@ -151,7 +162,7 @@ logger.info("Loaded configuration")
 logger.info("  client ID: %s", CLIENT_ID or "<not set>")
 logger.info("  client secret: %s", "set" if CLIENT_SECRET else "<not set>")
 logger.info("  redirect URI: %s", REDIRECT_URI)
-logger.info("  identity provider restriction: %s", IDENTITY_PROVIDER or "<none>")
+logger.info("  organization restriction: %s", GITHUB_ORG or "<none>")
 logger.info("  log level: %s", LOG_LEVEL)
 if not os.environ.get("FLASK_SECRET_KEY"):
     logger.warning(
@@ -165,48 +176,45 @@ if not os.environ.get("FLASK_SECRET_KEY"):
 # ---------------------------------------------------------------------------
 
 def current_login():
-    """The logged-in user's record ({"claims": ..., "tokens": ...}), or None."""
+    """The logged-in user's record ({"user": ..., "access_token": ...}), or None."""
     return logins.get(session.get("claims_id"))
 
 
-def current_claims():
-    """The logged-in user's Globus claims (a dict), or None if signed out.
+def current_user():
+    """The logged-in user's GitHub profile (a dict), or None if signed out.
 
-    Keys include ``sub`` (a stable identity id), ``preferred_username``,
-    ``email``, and ``identity_provider``.
+    Keys include ``login`` (the username), ``id`` (a stable numeric id), and,
+    when public on the profile, ``name`` and ``email``.
     """
     login = current_login()
-    return login["claims"] if login else None
+    return login["user"] if login else None
 
 
-def current_token(resource_server="auth.globus.org"):
-    """An access token for calling Globus APIs, or None if signed out.
+def current_token():
+    """The user's GitHub access token, or None if signed out.
 
-    The default is the token for Globus Auth itself. If you request more
-    scopes (see the README), pass the API's resource server instead, e.g.
-    ``current_token("transfer.api.globus.org")``.
+    Use it to call the GitHub API on behalf of the user, e.g.
+    ``requests.get("https://api.github.com/user/repos", headers=...)``.
     """
     login = current_login()
-    if login is None:
-        return None
-    return login["tokens"].get(resource_server, {}).get("access_token")
+    return login["access_token"] if login else None
 
 
 def login_required(view):
-    """Make a page members-only: signed-out visitors are sent to Globus.
+    """Make a page members-only: signed-out visitors are sent to GitHub.
 
     After signing in they come back to the page they wanted. Usage:
 
         @app.get("/members")
         @login_required
         def members():
-            claims = current_claims()
-            return f"Hello, {claims['preferred_username']}!"
+            user = current_user()
+            return f"Hello, {user['login']}!"
     """
 
     @functools.wraps(view)
     def wrapped(*args, **kwargs):
-        if current_claims() is None:
+        if current_user() is None:
             # Remember where the user was heading so /callback can send them
             # back here after the login completes.
             session["next_path"] = request.path
@@ -217,31 +225,18 @@ def login_required(view):
     return wrapped
 
 
-def display_name(claims):
-    """Pick the friendliest available name from a claims dict."""
-    return claims.get("preferred_username") or claims.get("email") or claims.get("sub")
+def display_name(user):
+    """Pick the friendliest available name from a GitHub profile."""
+    return user.get("name") or user.get("login") or str(user.get("id"))
 
 
 def configured():
-    """True when the Globus client credentials are present."""
+    """True when the GitHub app credentials are present."""
     return bool(CLIENT_ID and CLIENT_SECRET)
 
 
-def load_app_client():
-    """Build the SDK client that performs the OAuth flow for this app.
-
-    A "confidential" client is a server-side app that keeps a secret. Token
-    exchanges happen server to server; the secret never reaches the browser.
-    """
-    return globus_sdk.ConfidentialAppAuthClient(
-        CLIENT_ID,
-        CLIENT_SECRET,
-        app_name="globus-oauth-app",
-    )
-
-
-def format_claim(value):
-    """Render one claim value as text for the table."""
+def format_value(value):
+    """Render one profile field as text for the table."""
     if isinstance(value, (dict, list)):
         return json.dumps(value, indent=2, sort_keys=True)
     if isinstance(value, bool):
@@ -254,19 +249,29 @@ def format_claim(value):
 def render_page(**overrides):
     """Render the page with the given template variables."""
     context = {
-        "claims": None,
+        "user": None,
         "configured": configured(),
         "display_name": None,
+        "avatar_url": None,
         "error": None,
-        "identity_provider": IDENTITY_PROVIDER,
+        "github_org": GITHUB_ORG,
     }
     context.update(overrides)
     logger.debug(
-        "Rendering page (has_claims=%s, has_error=%s)",
-        bool(context["claims"]),
+        "Rendering page (has_user=%s, has_error=%s)",
+        bool(context["user"]),
         bool(context["error"]),
     )
     return render_template_string(PAGE, **context)
+
+
+def api_headers(access_token):
+    """Headers for GitHub REST API calls with a user access token."""
+    return {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +300,7 @@ def log_response(response):
 def use_redirect_uri_host():
     """Keep the user on REDIRECT_HOST so the session cookie survives login.
 
-    Globus sends the user back to REDIRECT_URI's host (e.g. localhost). If
+    GitHub sends the user back to REDIRECT_URI's host (e.g. localhost). If
     they opened the app on 127.0.0.1 instead, their cookie would not be
     visible on the callback host and the state check would fail. Redirecting
     up front avoids that whole class of problem.
@@ -322,61 +327,55 @@ def use_redirect_uri_host():
 
 @app.get("/login")
 def login():
-    """Step 1: send the browser to Globus to sign in."""
+    """Step 1: send the browser to GitHub to sign in."""
     logger.info("Login flow started")
     if not configured():
         logger.error(
-            "Cannot start login: GLOBUS_CLIENT_ID or GLOBUS_CLIENT_SECRET is missing"
+            "Cannot start login: GITHUB_CLIENT_ID or GITHUB_CLIENT_SECRET is missing"
         )
         return (
-            render_page(error="GLOBUS_CLIENT_ID and GLOBUS_CLIENT_SECRET must be set."),
+            render_page(error="GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set."),
             500,
         )
 
     # A random "state" value ties this login attempt to this browser session.
-    # Globus echoes it back at /callback, and we compare before doing anything
+    # GitHub echoes it back at /callback, and we compare before doing anything
     # else, which prevents forged logins (login CSRF).
     state = secrets.token_urlsafe(32)
     session["oauth_state"] = state
 
-    # Ask the SDK for the authorize URL and send the user to it.
-    client = load_app_client()
-    client.oauth2_start_flow(
-        redirect_uri=REDIRECT_URI,
-        requested_scopes=SCOPES,
-        state=state,
-    )
-    if IDENTITY_PROVIDER:
-        # Ask Globus to make the user authenticate with this domain.
-        authorize_url = client.oauth2_get_authorize_url(
-            session_required_single_domain=IDENTITY_PROVIDER
-        )
-    else:
-        authorize_url = client.oauth2_get_authorize_url()
+    # Ask GitHub to authorize the user and send them back to us.
+    params = {
+        "client_id": CLIENT_ID,
+        "redirect_uri": REDIRECT_URI,
+        "scope": SCOPES,
+        "state": state,
+    }
+    authorize_url = f"{AUTHORIZE_URL}?{urlencode(params)}"
 
     logger.info(
-        "Redirecting to Globus authorize (client_id=%s, redirect_uri=%s, "
-        "scope=%s, identity_provider=%s)",
+        "Redirecting to GitHub authorize (client_id=%s, redirect_uri=%s, "
+        "scope=%s, organization=%s)",
         CLIENT_ID,
         REDIRECT_URI,
         SCOPES,
-        IDENTITY_PROVIDER or "<none>",
+        GITHUB_ORG or "<none>",
     )
     return redirect(authorize_url)
 
 
 @app.get("/callback")
 def callback():
-    """Step 2: Globus sends the user back here; finish the login."""
+    """Step 2: GitHub sends the user back here; finish the login."""
     logger.info("OAuth callback received")
 
-    # On success Globus redirects here with ?code=...&state=...; on failure
+    # On success GitHub redirects here with ?code=...&state=...; on failure
     # (for example the user cancelled) it redirects with ?error=... instead.
     error = request.args.get("error")
     if error:
         description = request.args.get("error_description") or error
-        logger.warning("Globus returned an OAuth error: %s", description)
-        return render_page(error=f"Globus returned an error: {description}"), 400
+        logger.warning("GitHub returned an OAuth error: %s", description)
+        return render_page(error=f"GitHub returned an error: {description}"), 400
 
     # Check the state before spending the code. compare_digest avoids leaking
     # timing information.
@@ -390,7 +389,7 @@ def callback():
     if (
         not state
         or not expected_state
-        or not secrets.compare_digest(state, expected_state)
+        or not secrets.compare_digest(state.encode(), expected_state.encode())
     ):
         logger.warning(
             "OAuth state validation failed (received=%s, expected=%s)",
@@ -406,82 +405,108 @@ def callback():
     code = request.args.get("code")
     if not code:
         logger.warning("Callback did not include an authorization code")
-        return render_page(error="Globus did not return an authorization code."), 400
+        return render_page(error="GitHub did not return an authorization code."), 400
     logger.debug("Authorization code received (length=%d)", len(code))
 
     try:
-        # Recreate the flow with the same parameters, then trade the one-time
-        # code for tokens. This is a server-to-server call: the client secret
-        # and the code never touch the browser.
-        client = load_app_client()
-        client.oauth2_start_flow(
-            redirect_uri=REDIRECT_URI,
-            requested_scopes=SCOPES,
-            state=expected_state,
-        )
-
-        logger.info("Exchanging authorization code with the Globus SDK")
+        # Trade the one-time code for an access token. This is a
+        # server-to-server call: the client secret and the code never touch
+        # the browser.
+        logger.info("Exchanging authorization code with GitHub")
         started = time.monotonic()
-        tokens = client.oauth2_exchange_code_for_tokens(code)
+        token_response = requests.post(
+            TOKEN_URL,
+            data={
+                "client_id": CLIENT_ID,
+                "client_secret": CLIENT_SECRET,
+                "code": code,
+                "redirect_uri": REDIRECT_URI,
+            },
+            headers={"Accept": "application/json"},
+            timeout=REQUEST_TIMEOUT,
+        )
         logger.info(
             "Token exchange completed in %.2fs (HTTP %s)",
             time.monotonic() - started,
-            tokens.http_status,
+            token_response.status_code,
         )
-        logger.debug(
-            "Token response resource servers: %s",
-            sorted(tokens.by_resource_server.keys()),
-        )
-
-        # This app only talks to Globus Auth, so use its token for userinfo.
-        token_data = tokens.by_resource_server.get("auth.globus.org")
-        if token_data:
-            access_token = token_data["access_token"]
-        else:
-            access_token = tokens.data["access_token"]
+        token_response.raise_for_status()
+        token_data = token_response.json()
+        if "error" in token_data or "access_token" not in token_data:
+            logger.error(
+                "Token exchange failed (error=%s)",
+                token_data.get("error", "<unknown>"),
+            )
+            return (
+                render_page(
+                    error="GitHub refused the login. Start the login again."
+                ),
+                502,
+            )
+        access_token = token_data["access_token"]
         logger.debug("Access token received (length=%d)", len(access_token))
 
-        # Ask Globus Auth who the user is. All tokens are kept in the login
-        # record so your own routes can call other APIs via current_token().
-        logger.info("Fetching userinfo with the Globus SDK")
+        # Ask GitHub who the user is.
+        logger.info("Fetching user info from the GitHub API")
         started = time.monotonic()
-        userinfo_client = globus_sdk.AuthClient(
-            authorizer=globus_sdk.AccessTokenAuthorizer(access_token),
-            app_name="globus-oauth-app",
+        user_response = requests.get(
+            USER_URL, headers=api_headers(access_token), timeout=REQUEST_TIMEOUT
         )
-        claims = userinfo_client.userinfo().data
-        logger.info("Userinfo request completed in %.2fs", time.monotonic() - started)
         logger.info(
-            "Userinfo received (sub=%s, identity_provider=%s)",
-            claims.get("sub"),
-            claims.get("identity_provider"),
+            "User info request completed in %.2fs", time.monotonic() - started
         )
-        logger.debug("Userinfo claim keys: %s", sorted(claims.keys()))
-    except globus_sdk.GlobusAPIError as exc:
-        logger.error(
-            "Globus API error (status=%s, code=%s): %s",
-            exc.http_status,
-            exc.code,
-            exc,
+        user_response.raise_for_status()
+        user = user_response.json()
+        logger.info(
+            "User info received (login=%s, id=%s)",
+            user.get("login"),
+            user.get("id"),
         )
-        return render_page(error=f"Globus request failed: {exc}"), 502
-    except globus_sdk.GlobusError as exc:
-        logger.exception("Globus SDK error: %s", exc)
-        return render_page(error=f"Could not complete the Globus login: {exc}"), 502
+        logger.debug("User info fields: %s", sorted(user.keys()))
+
+        # Optional organization restriction, the GitHub analog of the Globus
+        # identity-provider restriction. Note: /user/orgs only lists
+        # memberships that are public or otherwise visible to the token.
+        if GITHUB_ORG:
+            orgs_response = requests.get(
+                USER_ORGS_URL,
+                headers=api_headers(access_token),
+                timeout=REQUEST_TIMEOUT,
+            )
+            orgs_response.raise_for_status()
+            org_logins = {org["login"] for org in orgs_response.json()}
+            if GITHUB_ORG not in org_logins:
+                logger.warning(
+                    "Login refused: user %s is not a member of %s",
+                    user.get("login"),
+                    GITHUB_ORG,
+                )
+                return (
+                    render_page(
+                        error=(
+                            f"Only members of the {GITHUB_ORG} organization "
+                            "may log in."
+                        )
+                    ),
+                    403,
+                )
+            logger.info("Organization membership confirmed: %s", GITHUB_ORG)
+    except requests.RequestException as exc:
+        logger.error("GitHub request failed: %s", exc)
+        return render_page(error=f"GitHub request failed: {exc}"), 502
     except (KeyError, ValueError) as exc:
-        logger.exception("Unexpected response from Globus: %s", exc)
-        return render_page(error=f"Could not complete the Globus login: {exc}"), 502
+        logger.exception("Unexpected response from GitHub: %s", exc)
+        return render_page(error=f"Could not complete the GitHub login: {exc}"), 502
 
     # Remember the login for this browser: a random id goes in the session
     # cookie, and the record goes in the in-memory store.
     claims_id = secrets.token_urlsafe(24)
-    logins[claims_id] = {"claims": claims, "tokens": tokens.by_resource_server}
+    logins[claims_id] = {"user": user, "access_token": access_token}
     session["claims_id"] = claims_id
     logger.info(
-        "Login complete for sub=%s (session=%s..., claims=%d, store_size=%d)",
-        claims.get("sub"),
+        "Login complete for login=%s (session=%s..., store_size=%d)",
+        user.get("login"),
         claims_id[:8],
-        len(claims),
         len(logins),
     )
 
@@ -495,7 +520,7 @@ def callback():
 
 @app.get("/logout")
 def logout():
-    """Forget the login for this browser. Globus itself is not signed out."""
+    """Forget the login for this browser. GitHub itself is not signed out."""
     claims_id = session.get("claims_id")
     removed = logins.pop(claims_id, None) is not None
     session.clear()
@@ -514,23 +539,27 @@ def logout():
 
 @app.get("/")
 def index():
-    """Show the user's claims, or a login link when signed out."""
+    """Show the user's info, or a login link when signed out."""
     claims_id = session.get("claims_id")
-    claims = current_claims()
+    user = current_user()
     logger.info(
         "Index requested (session=%s, logged_in=%s)",
         f"{claims_id[:8]}..." if claims_id else "<none>",
-        bool(claims),
+        bool(user),
     )
 
-    if claims:
+    if user:
         logger.debug(
-            "Rendering claims for sub=%s (keys=%s)",
-            claims.get("sub"),
-            sorted(claims.keys()),
+            "Rendering info for login=%s (fields=%s)",
+            user.get("login"),
+            sorted(user.keys()),
         )
-        rows = [(key, format_claim(value)) for key, value in sorted(claims.items())]
-        return render_page(claims=rows, display_name=display_name(claims))
+        rows = [(key, format_value(value)) for key, value in sorted(user.items())]
+        return render_page(
+            user=rows,
+            display_name=display_name(user),
+            avatar_url=user.get("avatar_url"),
+        )
     return render_page()
 
 
@@ -538,12 +567,12 @@ def index():
 @login_required
 def private():
     """An example members-only page. Copy this pattern for your own pages."""
-    name = display_name(current_claims())
+    name = display_name(current_user())
     return (
         "<!doctype html><html><body style=\"font-family: sans-serif\">"
         "<h1>Members only</h1>"
         f"<p>Hello, {escape(name)}! Only logged-in users can see this page.</p>"
-        f"<p><a href=\"{url_for('index')}\">Back to the claims table</a></p>"
+        f"<p><a href=\"{url_for('index')}\">Back to the profile table</a></p>"
         "</body></html>"
     )
 

@@ -1,13 +1,14 @@
 [project]
-name = "globus-oauth-app"
+name = "github-oauth-app"
 version = "0.1.0"
-description = "A small Flask app that logs in with Globus Auth and shows the user's claims."
+description = "A small Flask app that logs in with GitHub and shows the user's info."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "flask>=3.1,<4",
-    "globus-sdk>=4,<5",
+    "pyjwt[crypto]>=2.8,<3",
     "python-dotenv>=1.0,<2",
+    "requests>=2.34.2",
 ]
 
 [tool.uv]

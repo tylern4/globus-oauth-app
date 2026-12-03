@@ -53,12 +53,10 @@ if [[ ! -f .env ]]; then
   fi
   "${PYRUN[@]}" setup_env.py "$@"
 elif [[ $# -gt 0 ]]; then
-  # Setup options (with or without --reconfigure) update the saved
-  # configuration, e.g. --redirect-uri, --identity-provider, --rotate-secret.
-  if [[ "${1:-}" == "--reconfigure" ]]; then
-    shift
-  fi
-  "${PYRUN[@]}" setup_env.py --force "$@"
+  # Setup options update the saved configuration in place, e.g.
+  # --redirect-uri, --org, or --rotate-secret. (Use --reconfigure to start
+  # over with a brand-new app.)
+  "${PYRUN[@]}" setup_env.py "$@"
 fi
 
 exec "${PYRUN[@]}" app.py
