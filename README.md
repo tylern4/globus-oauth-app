@@ -252,31 +252,55 @@ Worth knowing:
   also serve the three files from any web server that can template one
   small `config.js`.
 
-### Try it from another device with a quick tunnel
+### Use it on your local network
 
-For a quick test from a phone or another laptop, expose the local server
-over HTTPS with a Cloudflare quick tunnel (no account needed):
+Globus only redirects plain `http://` to `localhost`, so other devices need
+the app over `https://`. Serve TLS straight from the app with a self-signed
+certificate:
 
 ```sh
-brew install cloudflared
-cloudflared tunnel --url http://localhost:8000
+./make-cert.sh
 ```
 
-It prints a one-off `https://<random>.trycloudflare.com` URL. Then:
+This writes `.tls/cert.pem` and `.tls/key.pem` for your Mac's Bonjour name
+(`<LocalHostName>.local`), `localhost`, and the current LAN IP, and prints
+the values to put in `.env`:
 
-1. Add that URL (with a trailing `/`) to the client's **Redirects** in the
-   Globus developer settings.
-2. Point the app at it and restart:
-   `node setup.js --redirect-uri https://<random>.trycloudflare.com/ && ./start.sh`
-3. Open the URL on any device and log in. On the Mac itself, use the tunnel
-   URL too -- the app uses one redirect at a time, and login started on
-   `localhost` cannot finish on the tunnel (the PKCE verifier is kept per
-   origin). To switch back, run the same `setup.js` command with
-   `http://localhost:8000/`.
+```
+GLOBUS_REDIRECT_URI=https://<your-mac>.local:8000/
+TLS_CERT=.tls/cert.pem
+TLS_KEY=.tls/key.pem
+```
 
-The random URL changes whenever the tunnel restarts, so repeat steps 1-2
-per session. For a stable address, host the app on a real server (above)
-or use a named Cloudflare tunnel or Tailscale.
+Then:
+
+1. Register `https://<your-mac>.local:8000/` as a **Redirect** on your
+   Globus client in the developer settings.
+2. Restart the app (`./start.sh`). It now listens on `https://` (the
+   startup banner says which).
+3. On any device on the same network, open
+   `https://<your-mac>.local:8000/` and log in.
+
+Browsers will warn that the certificate is self-signed; choose to proceed.
+The `.local` name survives DHCP address changes (unlike an IP); devices
+resolve it via Bonjour/mDNS. If the page is opened on an address other than
+the redirect URI, the app redirects itself there before logging in, so the
+PKCE verifier stays on one origin.
+
+To silence the browser warning entirely, issue a locally trusted
+certificate with [mkcert](https://github.com/FiloSottile/mkcert), install
+its root CA on your devices, and point `TLS_CERT`/`TLS_KEY` at that pair.
+
+The Mac's own IP will change with DHCP; rerun `./make-cert.sh` and
+re-register the redirect if you would rather use `https://<ip>:8000/`.
+
+### Off-network access (quick tunnel)
+
+To try the app from outside your network, a Cloudflare quick tunnel
+exposes it over HTTPS with no account: `brew install cloudflared; cloudflared
+tunnel --url http://localhost:8000`, then register the printed
+`https://<random>.trycloudflare.com/` URL as a redirect and set it with
+`node setup.js --redirect-uri ...`. The URL changes every restart.
 
 ## Configuration
 
@@ -287,6 +311,7 @@ The server reads environment variables first and then `.env`.
 | `GLOBUS_CLIENT_ID` | Yes | | Client ID of your public Globus client |
 | `GLOBUS_REDIRECT_URI` | No | `http://localhost:8000/` | Registered OAuth redirect; the page at this URL handles the login |
 | `GLOBUS_IDENTITY_PROVIDER` | No | | Domain required at login, such as `nersc.gov` |
+| `TLS_CERT` / `TLS_KEY` | No | | PEM cert/key paths; when both are set the server speaks `https://` (see "Use it on your local network") |
 | `HOST` | No | `127.0.0.1` | Bind address. Docker sets this to `0.0.0.0` |
 | `PORT` | No | `8000` | Bind port |
 | `LOG_LEVEL` | No | `INFO` | Logging verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |

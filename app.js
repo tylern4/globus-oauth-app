@@ -40,33 +40,40 @@ const config = window.GLOBUS_CONFIG ?? {};
 // ---------------------------------------------------------------------------
 
 /**
- * The redirect URI must be on the same host the user browses on, because
- * sessionStorage -- where the SDK keeps the PKCE verifier -- is per-origin.
- * If the user opens the app on 127.0.0.1 while the redirect URI says
- * localhost, Globus would send them back to a host that has no verifier and
- * the login would fail. Redirecting up front avoids that whole class of
- * problem (this mirrors app.py's host-canonicalization guard).
+ * The login must start and finish on one origin, because sessionStorage --
+ * where the SDK keeps the PKCE verifier -- is per-origin. The redirect URI
+ * is the origin Globus will send the user back to, so if the page is opened
+ * on any other address this server also answers on (127.0.0.1 vs localhost,
+ * a LAN IP vs the Bonjour name, http vs https), move the browser to the
+ * redirect origin up front. One exception: when the redirect says localhost
+ * but the page is opened from another device, that device's localhost is
+ * itself -- don't send it there.
  */
-(function keepUserOnRedirectHost() {
-  let redirectHost;
+(function keepUserOnRedirectOrigin() {
+  let redirect;
   try {
-    redirectHost = new URL(config.redirect).hostname;
+    redirect = new URL(config.redirect);
   } catch {
     return; // No usable redirect configured; setup.js will fix .env.
   }
+  const here = window.location;
+  if (redirect.origin === here.origin) return;
   const loopback = new Set(["localhost", "127.0.0.1"]);
-  if (
-    loopback.has(redirectHost) &&
-    loopback.has(window.location.hostname) &&
-    window.location.hostname !== redirectHost
-  ) {
-    const target = new URL(window.location.href);
-    target.hostname = redirectHost;
-    console.info(
-      `Redirecting ${window.location.host} to ${target.host} to match the redirect URI`,
+  if (loopback.has(redirect.hostname) && !loopback.has(here.hostname)) {
+    console.warn(
+      `The redirect URI (${config.redirect}) is localhost, but the page was ` +
+        `opened from ${here.host}. Log in from ${here.protocol}//${here.host} only ` +
+        "after setting GLOBUS_REDIRECT_URI to match, or the login cannot finish.",
     );
-    window.location.replace(target);
+    return;
   }
+  const target = new URL(
+    redirect.origin + here.pathname + here.search + here.hash,
+  );
+  console.info(
+    `Redirecting ${here.origin} to ${target.origin} to match the redirect URI`,
+  );
+  window.location.replace(target);
 })();
 
 // ---------------------------------------------------------------------------
