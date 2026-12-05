@@ -11,8 +11,7 @@
  * `node server.js`.
  */
 
-import { createServer as createHttpServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -91,19 +90,6 @@ const IDENTITY_PROVIDER = env("GLOBUS_IDENTITY_PROVIDER");
 const HOST = env("HOST", "127.0.0.1");
 const PORT = Number.parseInt(env("PORT", "8000"), 10);
 
-// Optional TLS: point TLS_CERT and TLS_KEY at PEM files to serve https.
-// Globus only redirects plain http:// to localhost, so logging in from
-// other devices on the local network needs https -- run ./make-cert.sh
-// and set these (see the README).
-const TLS_CERT = env("TLS_CERT");
-const TLS_KEY = env("TLS_KEY");
-let tlsOptions = null;
-if (TLS_CERT && TLS_KEY) {
-  tlsOptions = { key: readFileSync(TLS_KEY), cert: readFileSync(TLS_CERT) };
-} else if (TLS_CERT || TLS_KEY) {
-  logAt("WARNING", "TLS_CERT and TLS_KEY must both be set to enable https; serving plain http.");
-}
-
 // Startup banner. This app has no secret; if one ever ends up in .env it
 // still never gets printed or served.
 logAt("INFO", "Loaded configuration");
@@ -112,7 +98,6 @@ logAt("INFO", "  client secret: <none needed -- the browser flow uses a public c
 logAt("INFO", `  redirect URI: ${REDIRECT_URI}`);
 logAt("INFO", `  identity provider restriction: ${IDENTITY_PROVIDER || "<none>"}`);
 logAt("INFO", `  log level: ${LOG_LEVEL}`);
-logAt("INFO", `  TLS: ${tlsOptions ? `enabled (${TLS_CERT})` : "off (plain http)"}`);
 if (!CLIENT_ID) {
   logAt(
     "WARNING",
@@ -207,12 +192,9 @@ async function handler(req, res) {
   logAt("INFO", `<-- ${req.method} ${requestPath} ${status}`);
 }
 
-const server = tlsOptions
-  ? createHttpsServer(tlsOptions, handler)
-  : createHttpServer(handler);
+const server = createServer(handler);
 
 server.listen(PORT, HOST, () => {
-  const scheme = tlsOptions ? "https" : "http";
-  logAt("INFO", `Starting static file server on ${scheme}://${HOST}:${PORT}`);
+  logAt("INFO", `Starting static file server on http://${HOST}:${PORT}`);
   logAt("INFO", "Open that address in a browser and log in with Globus.");
 });

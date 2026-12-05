@@ -236,71 +236,25 @@ The redirect URI is the only thing tying the app to localhost. To move it:
    (Public clients are managed in the web app; there is no API call for
    this as there was for the Python variant.)
 2. Point `.env` at the new URL: `node setup.js --redirect-uri https://your.server/`
-3. Deploy and restart. Users must visit the app on the same host as the
-   redirect URI, because the SDK keeps the PKCE verifier in
-   `sessionStorage`, which is per-origin (for localhost the app redirects
-   `127.0.0.1` to `localhost` for you automatically).
+3. Deploy and restart. The app handles the rest: if the page is opened on
+   any address other than the redirect URI, `app.js` moves the browser to
+   the redirect origin before logging in, so the PKCE verifier stays on
+   one origin.
 
 Worth knowing:
 
 - Use an `https://` redirect. Globus only redirects to plain `http://` on
   localhost, so terminate TLS at a reverse proxy (nginx, Caddy, Traefik) or
   a load balancer and forward requests to the app.
+- Users must visit the app on the same host the redirect uses: the SDK
+  keeps the PKCE verifier in `sessionStorage`, which is per-origin. If the
+  page is opened on any other address, `app.js` redirects itself to the
+  redirect origin before logging in.
 - Copying your `.env` to the server keeps the same client ID. `.env` holds
   no secret, so there is nothing extra to protect in transit.
 - The server is stateless (static files plus generated config), so you can
   also serve the three files from any web server that can template one
   small `config.js`.
-
-### Use it on your local network
-
-Globus only redirects plain `http://` to `localhost`, so other devices need
-the app over `https://`. Serve TLS straight from the app with a self-signed
-certificate:
-
-```sh
-./make-cert.sh
-```
-
-This writes `.tls/cert.pem` and `.tls/key.pem` for your Mac's Bonjour name
-(`<LocalHostName>.local`), `localhost`, and the current LAN IP, and prints
-the values to put in `.env`:
-
-```
-GLOBUS_REDIRECT_URI=https://<your-mac>.local:8000/
-TLS_CERT=.tls/cert.pem
-TLS_KEY=.tls/key.pem
-```
-
-Then:
-
-1. Register `https://<your-mac>.local:8000/` as a **Redirect** on your
-   Globus client in the developer settings.
-2. Restart the app (`./start.sh`). It now listens on `https://` (the
-   startup banner says which).
-3. On any device on the same network, open
-   `https://<your-mac>.local:8000/` and log in.
-
-Browsers will warn that the certificate is self-signed; choose to proceed.
-The `.local` name survives DHCP address changes (unlike an IP); devices
-resolve it via Bonjour/mDNS. If the page is opened on an address other than
-the redirect URI, the app redirects itself there before logging in, so the
-PKCE verifier stays on one origin.
-
-To silence the browser warning entirely, issue a locally trusted
-certificate with [mkcert](https://github.com/FiloSottile/mkcert), install
-its root CA on your devices, and point `TLS_CERT`/`TLS_KEY` at that pair.
-
-The Mac's own IP will change with DHCP; rerun `./make-cert.sh` and
-re-register the redirect if you would rather use `https://<ip>:8000/`.
-
-### Off-network access (quick tunnel)
-
-To try the app from outside your network, a Cloudflare quick tunnel
-exposes it over HTTPS with no account: `brew install cloudflared; cloudflared
-tunnel --url http://localhost:8000`, then register the printed
-`https://<random>.trycloudflare.com/` URL as a redirect and set it with
-`node setup.js --redirect-uri ...`. The URL changes every restart.
 
 ## Configuration
 
@@ -311,7 +265,6 @@ The server reads environment variables first and then `.env`.
 | `GLOBUS_CLIENT_ID` | Yes | | Client ID of your public Globus client |
 | `GLOBUS_REDIRECT_URI` | No | `http://localhost:8000/` | Registered OAuth redirect; the page at this URL handles the login |
 | `GLOBUS_IDENTITY_PROVIDER` | No | | Domain required at login, such as `nersc.gov` |
-| `TLS_CERT` / `TLS_KEY` | No | | PEM cert/key paths; when both are set the server speaks `https://` (see "Use it on your local network") |
 | `HOST` | No | `127.0.0.1` | Bind address. Docker sets this to `0.0.0.0` |
 | `PORT` | No | `8000` | Bind port |
 | `LOG_LEVEL` | No | `INFO` | Logging verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
