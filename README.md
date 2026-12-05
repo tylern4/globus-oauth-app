@@ -252,6 +252,32 @@ Worth knowing:
   also serve the three files from any web server that can template one
   small `config.js`.
 
+### Try it from another device with a quick tunnel
+
+For a quick test from a phone or another laptop, expose the local server
+over HTTPS with a Cloudflare quick tunnel (no account needed):
+
+```sh
+brew install cloudflared
+cloudflared tunnel --url http://localhost:8000
+```
+
+It prints a one-off `https://<random>.trycloudflare.com` URL. Then:
+
+1. Add that URL (with a trailing `/`) to the client's **Redirects** in the
+   Globus developer settings.
+2. Point the app at it and restart:
+   `node setup.js --redirect-uri https://<random>.trycloudflare.com/ && ./start.sh`
+3. Open the URL on any device and log in. On the Mac itself, use the tunnel
+   URL too -- the app uses one redirect at a time, and login started on
+   `localhost` cannot finish on the tunnel (the PKCE verifier is kept per
+   origin). To switch back, run the same `setup.js` command with
+   `http://localhost:8000/`.
+
+The random URL changes whenever the tunnel restarts, so repeat steps 1-2
+per session. For a stable address, host the app on a real server (above)
+or use a named Cloudflare tunnel or Tailscale.
+
 ## Configuration
 
 The server reads environment variables first and then `.env`.
