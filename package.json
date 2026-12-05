@@ -1,0 +1,11 @@
+{
+  "name": "globus-oauth-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A tiny app that logs users in with Globus via the Globus JavaScript SDK and shows their claims.",
+  "scripts": {
+    "setup": "node setup.js",
+    "start": "node server.js"
+  }
+}

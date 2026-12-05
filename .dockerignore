@@ -1,9 +1,9 @@
 .git
-.venv
 .env
+.env.bck
+.venv
 __pycache__
-*.py[cod]
+node_modules
 .DS_Store
-.ruff_cache
 Dockerfile
 .dockerignore

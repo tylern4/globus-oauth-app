@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Globus login</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <h1>Globus login</h1>
+
+  <p id="error" class="error" hidden></p>
+
+  <!-- Shown when .env has no client ID yet. -->
+  <div id="not-configured" hidden>
+    <p>This app has no Globus client configured.</p>
+    <p>Run <code>./start.sh</code> (or <code>node setup.js</code>), then reload this page.</p>
+  </div>
+
+  <!-- Shown when nobody is logged in. -->
+  <div id="signed-out" hidden>
+    <p><button id="sign-in" type="button">Log in with Globus</button></p>
+    <p id="identity-provider-note" hidden>
+      Login is restricted to the <strong></strong> identity provider.
+    </p>
+  </div>
+
+  <!-- Shown when logged in: the claims table and a members-only example. -->
+  <div id="signed-in" hidden>
+    <p>Logged in as <strong id="display-name"></strong>.</p>
+    <table>
+      <tbody id="claims"></tbody>
+    </table>
+
+    <!-- The client-side version of the Python app's /private page: only
+         rendered for logged-in users. See "Adapt it to your app" in the
+         README for what client-side gating can and cannot do. -->
+    <section id="members-only">
+      <h2>Members only</h2>
+      <p>Hello, <span id="member-name"></span>! Only logged-in users can see this section.</p>
+    </section>
+
+    <p><button id="sign-out" type="button">Log out</button></p>
+  </div>
+
+  <noscript><p class="error">This app needs JavaScript for the OAuth login.</p></noscript>
+
+  <!-- server.js generates /config.js from .env. -->
+  <script src="/config.js"></script>
+  <!-- The Globus SDK, pinned to major version 6. -->
+  <script src="https://cdn.jsdelivr.net/npm/@globus/sdk@6/dist/umd/globus.production.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

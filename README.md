@@ -1,231 +1,216 @@
-# Globus OAuth app
+# Globus OAuth app (JavaScript)
 
-> **TL;DR** — Run `./startup.sh`, follow the browser login, and open
-> http://localhost:8000 to see your Globus claims in a table. Setup creates the
-> Globus project, client, and secret for you; no clicking around the developer
-> console. To make pages members-only, add `@login_required` to the route
-> (see "Adapt it to your app" below).
+> **TL;DR** — Run `./start.sh`, follow the prompts to register a Globus
+> client, and open http://localhost:8000 to see your Globus claims in a
+> table. The login runs in your browser with the Globus JavaScript SDK: a
+> public client, PKCE, and no client secret anywhere. To gate parts of the
+> page, check `currentClaims()` (see "Adapt it to your app" below).
 
-It is meant to be copied: the OAuth flow in `app.py` is generic, and the demo
-pages at the bottom are where you add your own. The app and the setup script
-both use the Globus SDK. The project uses Python 3.13 and uv.
+This is the JavaScript variant of the same app whose `main` branch is
+Python/Flask: `app.js` performs the OAuth flow with
+[@globus/sdk](https://github.com/globus/globus-sdk-javascript) in the
+browser, and `server.js` (Node, no dependencies) only serves the files. It
+is meant to be copied: the login code is generic, and the demo sections in
+`index.html` are where you add your own.
+
+## How it works
+
+1. `server.js` serves `index.html`, `app.js`, and `style.css`, and generates
+   `/config.js` from `.env` so the browser gets the client ID and redirect
+   URI without you hardcoding them.
+2. `app.js` creates the SDK's `AuthorizationManager`. "Log in" sends the
+   browser to Globus; the app is a **public client**, so instead of a client
+   secret it uses PKCE (a one-time verifier kept in `sessionStorage`).
+3. Globus sends the user back to the same page with a one-time `?code=...`.
+   The SDK checks the anti-forgery `state` value, exchanges the code, and
+   stores the tokens in `localStorage`.
+4. The claims table is rendered from the user's `id_token`
+   (`manager.user`), which carries the same claims as Globus's userinfo
+   endpoint: `sub`, `name`, `email`, `preferred_username`, `organization`,
+   `identity_provider`, and more.
+5. The "Members only" section renders only when signed in, and "Log out"
+   revokes the tokens with Globus Auth.
+
+Because the browser holds the login, `server.js` never sees tokens, codes,
+or state values. That also means the server cannot enforce anything by
+itself -- see "Adapt it to your app" for what that means in practice.
 
 ## Run it locally
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do
-not have it, then run:
+Install [Node.js](https://nodejs.org) 18 or newer if you do not have it,
+then run:
 
 ```sh
-./startup.sh
+./start.sh
 ```
 
-The first run installs Python 3.13 and the dependencies, then opens your browser
-so you can log in to Globus. After that, the setup script uses the Globus SDK
-to create a project, create a confidential client inside that project, generate
-a client secret, and write `.env`. The app starts when setup finishes. Open
-http://localhost:8000.
+The first run walks you through registering the Globus client (the one
+manual step -- see the next section) and writes `.env`. Then the server
+starts; open http://localhost:8000 and log in.
 
-You do not need to click through the Globus developer console. The browser is
-only used for login and consent.
-
-No uv on the machine? The script falls back to a regular virtual environment:
-it creates `.venv` with `python3` (3.13 or newer must already be installed)
-and installs the dependencies from `requirements.txt`.
-
-To change the saved configuration later, pass setup options directly (this
-reruns setup and rewrites `.env`, reusing your project, client, and secret):
+Once `.env` exists, you can also use:
 
 ```sh
-# Revisit setup
-./startup.sh --reconfigure
-
-# Switch the app's callback URL, e.g. when moving to a server
-./startup.sh --redirect-uri https://your.server/callback
-
-# Make a new client secret
-./startup.sh --rotate-secret
+npm start        # same as node server.js
 ```
 
-You can also run the steps yourself:
+## What setup creates
+
+`node setup.js` (run for you by `./start.sh`) cannot create the client for
+you: public clients can only be created in the Globus web app, the Auth API
+does not support them. Instead it walks you through the registration:
+
+1. Open <https://app.globus.org/settings/developers> and choose **Register a
+   thick client or script that will be installed and run by users on their
+   devices**.
+2. Pick a project (or create one) and name the app, e.g. `globus-oauth-app`.
+3. Add the redirect URI `http://localhost:8000/` -- it must match exactly,
+   including the scheme and trailing slash.
+4. Register, copy the **Client ID**, and paste it into the prompt.
+
+Globus issues no secret for public clients, so `.env` holds a client ID and
+nothing sensitive. `setup.js` writes `.env` (mode 600, ignored by git) and
+removes `GLOBUS_CLIENT_SECRET` and `FLASK_SECRET_KEY` if it finds them left
+over from the Python variant.
+
+To change the saved configuration later, pass the value to update:
 
 ```sh
-uv sync
-uv run python setup_env.py
-uv run python app.py
+# Switch the redirect, e.g. when moving to a server (add it on the
+# client's page in the web app too)
+node setup.js --redirect-uri https://your.server/
+
+# Require an identity provider domain at login
+node setup.js --identity-provider nersc.gov
 ```
 
-## What the setup script creates
-
-`setup_env.py` uses the Globus SDK's `manage_projects` scope. It works in this
-order:
-
-1. Find or create a project. The default name is `Globus OAuth App`.
-2. Find or create a confidential client in that project. The default name is
-   `globus-oauth-app`.
-3. Add `http://localhost:8000/callback` to the client's redirect URIs.
-4. Create a client secret and save it in `.env`.
-
-Running setup again reuses the saved project, client, and secret. Use
-`--rotate-secret` to generate a new secret.
-
-Useful options:
-
-```sh
-# Use a different project or client name
-uv run python setup_env.py --project-name "My Project" --client-name "My App"
-
-# Use an existing project
-uv run python setup_env.py --project-id PROJECT_UUID
-
-# Register and use a different callback URL, e.g. when moving to a server
-uv run python setup_env.py --redirect-uri https://example.org/callback
-
-# Log in without a local browser, for example over SSH
-uv run python setup_env.py --login-flow command-line
-```
-
-The setup login uses the Globus SDK tutorial client by default. To use your own
-native client for that login instead, set `GLOBUS_SETUP_CLIENT_ID`.
-
-If you already have a client ID and secret, skip the SDK entirely:
-
-```sh
-uv run python setup_env.py --client-id CLIENT_ID --client-secret SECRET
-```
+Troubleshooting: if login fails with `unauthorized_client`, the client ID
+in `.env` is not a public client. Register one with the "thick client"
+option above (or delete the old app) and update `.env`.
 
 ## Limit access to one identity provider
 
-Some sites only want users who log in through a particular provider, such as
-NERSC. Pass the provider domain on the first run:
+Some sites only want users who log in through a particular provider, such
+as NERSC. Set it once and it is remembered in `.env`:
 
 ```sh
-./startup.sh --identity-provider nersc.gov
+./start.sh --identity-provider nersc.gov
 ```
 
-Or apply it to an existing setup:
+Or update an existing setup:
 
 ```sh
-uv run python setup_env.py --force --identity-provider nersc.gov
+node setup.js --identity-provider nersc.gov
 ```
 
-You can also set `GLOBUS_IDENTITY_PROVIDER=nersc.gov` in `.env`. The app adds
-this value as Globus's `session_required_single_domain` parameter, so users
-must authenticate with an identity from that domain.
+The app sends Globus's `session_required_single_domain` parameter on the
+authorize request, so users must authenticate with an identity from that
+domain.
 
 ## Adapt it to your app
 
-Copy the directory, keep the OAuth flow, and replace the demo pages at the
-bottom of `app.py`. Two helpers do most of the work:
+Copy the directory, keep the login flow in `app.js`, and replace the demo
+sections in `index.html`. The pieces you reuse:
 
-- `@login_required` — decorate a route to send signed-out visitors to Globus.
-  After signing in, they return to the page they originally wanted.
-- `current_claims()` — the logged-in user's claims as a dict (with keys such
-  as `sub`, `preferred_username`, `email`, and `identity_provider`), or `None`
-  when nobody is logged in.
+- `manager` -- the SDK's `AuthorizationManager`; `manager.authenticated`
+  says whether the browser holds a valid login.
+- `currentClaims()` -- the logged-in user's claims as an object (keys such
+  as `sub`, `preferred_username`, `email`, and `identity_provider`), or
+  `null` when nobody is logged in.
 
-### Only show a page to logged-in users
+### Only show a section to logged-in users
 
-`/private` in `app.py` is a working example:
+The "Members only" section in `index.html` is a working example: it starts
+`hidden`, and `app.js` reveals it for signed-in users. The same pattern for
+any element:
 
-```python
-@app.get("/private")
-@login_required
-def private():
-    claims = current_claims()
-    return f"Hello, {claims['preferred_username']}!"
+```js
+if (currentClaims()) {
+  document.getElementById("dashboard").hidden = false;
+}
 ```
 
-Anyone who opens `/private` while signed out is sent to `/login` and lands
-back on `/private` once they have signed in.
-
-To gate every page by default, add a handler like this to `app.py`, below the
-existing `@app.before_request` handlers:
-
-```python
-PUBLIC_PATHS = {"/", "/login", "/callback", "/logout"}
-
-@app.before_request
-def require_login_everywhere():
-    if request.path not in PUBLIC_PATHS and current_claims() is None:
-        return redirect(url_for("login"))
-```
+**Know what this buys you.** Gating in the browser is presentation, not
+enforcement: anyone can open devtools, and anything your page shows can be
+read there. Treat client-side gating as a demo or a convenience (hide
+empty states, personalize the page), and put anything that must stay
+private behind an API that checks the access token itself
+(`manager.getToken("auth.globus.org")` hands you the token to send).
 
 ### Show the same page to everyone, but personalize it
 
-Use `current_claims()` and decide per request:
+Use `currentClaims()` and decide as you render:
 
-```python
-@app.get("/dashboard")
-def dashboard():
-    claims = current_claims()
-    if claims is None:
-        return "Log in to see your dashboard. <a href='/login'>Log in</a>"
-    return f"Welcome back, {claims['preferred_username']}!"
+```js
+const claims = currentClaims();
+if (claims) {
+  document.getElementById("greeting").textContent =
+    `Welcome back, ${claims.preferred_username}!`;
+}
 ```
 
 ### Decide exactly who is allowed in
 
-The identity-provider restriction above narrows logins to one organization.
-To allowlist particular people, check the claims yourself:
+The identity-provider restriction above narrows logins to one
+organization. To allowlist particular people, check the claims:
 
-```python
-ALLOWED_USERS = {"you@lbl.gov", "colleague@nersc.gov"}
+```js
+const ALLOWED_USERS = new Set(["you@lbl.gov", "colleague@nersc.gov"]);
 
-def member_required(view):
-    @functools.wraps(view)
-    def wrapped(*args, **kwargs):
-        claims = current_claims()
-        if claims is None or claims.get("preferred_username") not in ALLOWED_USERS:
-            return "You are not on the member list.", 403
-        return view(*args, **kwargs)
-    return wrapped
+function isMember(claims) {
+  return ALLOWED_USERS.has(claims.preferred_username ?? "");
+}
 ```
 
-Tip: claims include `sub`, a stable id for the person's Globus identity. Use
-it as the key when you store per-user data.
+Tip: claims include `sub`, a stable id for the person's Globus identity.
+Use it as the key when you store per-user data.
 
 ### Call other Globus APIs
 
-Add the scopes you need at the top of `app.py`, for example Globus Transfer:
+Add the scopes you need where the `AuthorizationManager` is created in
+`app.js`, for example Globus Transfer:
 
-```python
-SCOPES = (
-    "openid profile email "
-    "urn:globus:auth:scope:transfer.api.globus.org:all"
-)
+```js
+const manager = globus.authorization.create({
+  client: config.clientId,
+  redirect: config.redirect,
+  scopes: "urn:globus:auth:scope:transfer.api.globus.org:all",
+  storage: localStorage,
+});
 ```
 
-The app keeps every token Globus issues, keyed by the API it belongs to. Grab
-the one you need and hand it to the SDK:
+Then either grab a token and call the API yourself, or hand the `manager`
+to the SDK's service methods, which pick a fresh token for you:
 
-```python
-token = current_token("transfer.api.globus.org")
-transfer = globus_sdk.TransferClient(
-    authorizer=globus_sdk.AccessTokenAuthorizer(token)
-)
-for endpoint in transfer.endpoint_search("NERSC"):
-    print(endpoint["display_name"])
+```js
+const token = await manager.getToken("transfer.api.globus.org");
+// token.access_token -> "Authorization: Bearer ..." for fetch calls
+
+const result = await (
+  await globus.transfer.endpointSearch({
+    query: { filter_fulltext: "NERSC" },
+    manager,
+  })
+).json();
 ```
 
-The [Globus SDK examples](https://globus-sdk-python.readthedocs.io/en/stable/examples/)
-show the same pattern for Transfer, Groups, Flows, and more.
+The [SDK's examples](https://github.com/globus/globus-sdk-javascript/tree/main/examples)
+show the same pattern for Transfer, Groups, Search, and more.
 
 ### Change these before sharing or deploying
 
-- Set `FLASK_SECRET_KEY`
-  (`python -c "import secrets; print(secrets.token_hex(32))"`). Without it,
-  sessions reset every time the app restarts.
-- Run a real WSGI server instead of Flask's development server, for example
-  `uv run --with gunicorn gunicorn -w 2 -b 0.0.0.0:8000 app:app`.
-- Serve over HTTPS, register the `https://` callback on your Globus client,
-  and set `GLOBUS_REDIRECT_URI` to match.
-- Logins are kept in the in-memory `logins` dict, so they vanish on restart
-  and are not shared between processes. Persist it to a database, or, for
-  small claims, store the claims dict itself in the Flask session instead.
+- Tokens live in the browser's `localStorage` until they expire or the user
+  logs out. Protect the page against XSS, and consider `storage: undefined`
+  (in-memory) if you do not want the login to survive reloads.
+- `LOG_LEVEL=DEBUG` on the server logs request paths and query keys; OAuth
+  codes and state values are redacted, but review what else your own logs
+  say.
+- Serve over HTTPS and register the `https://` redirect on your Globus
+  client (see "Move it to a server").
 
 ## Run it in Docker
 
-Create `.env` first with `./startup.sh` or `uv run python setup_env.py`, then:
+Create `.env` first with `./start.sh` or `node setup.js`, then:
 
 ```sh
 docker build -t globus-oauth-app .
@@ -239,77 +224,63 @@ docker compose up --build
 ```
 
 The container listens on port 8000. The redirect URI stays
-`http://localhost:8000/callback`, which is where your browser reaches the
-published port.
+`http://localhost:8000/`, which is where your browser reaches the published
+port.
 
 ## Move it to a server
 
-The callback URL is the only thing tying the app to localhost. To move it,
-register and use the server's URL:
+The redirect URI is the only thing tying the app to localhost. To move it:
 
-```sh
-./startup.sh --redirect-uri https://your.server/callback
-```
-
-This reuses the same Globus project and client, adds the new URL to the
-client's registered redirect URIs, writes `.env`, and starts the app. The old
-`localhost` callback stays registered, so you can keep testing locally by
-switching `GLOBUS_REDIRECT_URI` back (run the same command with the localhost
-URL, or edit `.env`).
-
-On a headless server, log in from a browser on another machine:
-
-```sh
-./startup.sh --login-flow command-line --redirect-uri https://your.server/callback
-```
+1. Add `https://your.server/` to the client's **Redirects** in the
+   [Globus developer settings](https://app.globus.org/settings/developers).
+   (Public clients are managed in the web app; there is no API call for
+   this as there was for the Python variant.)
+2. Point `.env` at the new URL: `node setup.js --redirect-uri https://your.server/`
+3. Deploy and restart. Users must visit the app on the same host as the
+   redirect URI, because the SDK keeps the PKCE verifier in
+   `sessionStorage`, which is per-origin (for localhost the app redirects
+   `127.0.0.1` to `localhost` for you automatically).
 
 Worth knowing:
 
-- Use an `https://` callback. Globus only redirects to plain `http://` on
-  localhost, so terminate TLS at a reverse proxy (nginx, Caddy, Traefik) or a
-  load balancer and forward requests to the app.
-- Users must visit the app on the same host the callback uses, so cookies and
-  OAuth redirects line up. Behind a proxy the default `HOST=127.0.0.1` is
-  right; exposed directly, set `HOST=0.0.0.0`.
-- Copying your working `.env` to the server (with `scp`, it holds a secret)
-  keeps the same client secret and `FLASK_SECRET_KEY`. Otherwise the first
-  setup run there creates a new secret; the old one keeps working until you
-  remove it in the Globus developer console.
-- Run a production WSGI server rather than Flask's development server (see
-  "Change these before sharing or deploying").
+- Use an `https://` redirect. Globus only redirects to plain `http://` on
+  localhost, so terminate TLS at a reverse proxy (nginx, Caddy, Traefik) or
+  a load balancer and forward requests to the app.
+- Copying your `.env` to the server keeps the same client ID. `.env` holds
+  no secret, so there is nothing extra to protect in transit.
+- The server is stateless (static files plus generated config), so you can
+  also serve the three files from any web server that can template one
+  small `config.js`.
 
 ## Configuration
 
-The app reads environment variables first and then `.env`.
+The server reads environment variables first and then `.env`.
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `GLOBUS_CLIENT_ID` | Yes | | Client ID created by `setup_env.py` |
-| `GLOBUS_CLIENT_SECRET` | Yes | | Client secret for that client |
-| `GLOBUS_REDIRECT_URI` | No | `http://localhost:8000/callback` | Registered OAuth callback |
+| `GLOBUS_CLIENT_ID` | Yes | | Client ID of your public Globus client |
+| `GLOBUS_REDIRECT_URI` | No | `http://localhost:8000/` | Registered OAuth redirect; the page at this URL handles the login |
 | `GLOBUS_IDENTITY_PROVIDER` | No | | Domain required at login, such as `nersc.gov` |
-| `FLASK_SECRET_KEY` | No | Random at startup | Signs the session cookie |
 | `HOST` | No | `127.0.0.1` | Bind address. Docker sets this to `0.0.0.0` |
 | `PORT` | No | `8000` | Bind port |
 | `LOG_LEVEL` | No | `INFO` | Logging verbosity: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 
 ## Logging
 
-The app logs each step of the OAuth flow to stderr: configuration, incoming
-requests, the authorize redirect, state validation, the token exchange,
-userinfo retrieval, session creation, and logout.
+The server logs each request to the console: configuration at startup,
+incoming paths, and response statuses. OAuth values in query strings
+(`code`, `state`) are redacted before logging.
 
-Set `LOG_LEVEL=DEBUG` for more detail, including claim keys and request
-parameters. Authorization codes, OAuth state values, access tokens, and client
-secrets are never written to the logs. The SDK's own logger stays at WARNING
-because its debug output includes the full OAuth state.
+In the browser, `app.js` logs each step of the flow to the console:
+starting the login, the token exchange, the signed-in user's `sub` and
+claim count, and logout. Tokens, authorization codes, and state values are
+never logged. The SDK's own logger is pinned to `warn` because its debug
+output prints full token responses.
 
 ```sh
-LOG_LEVEL=DEBUG ./startup.sh
+LOG_LEVEL=DEBUG ./start.sh
 ```
 
-`.env` also stores `GLOBUS_PROJECT_ID`, `GLOBUS_PROJECT_NAME`, and
-`GLOBUS_CLIENT_NAME` so later setup runs can find the same resources. The app
-ignores those three values.
-
-`.env` is ignored by git. Keep the client secret private.
+`.env` is ignored by git. This variant has no client secret; if you ever
+paste one into `.env`, the server will not print or serve it, but the
+browser flow cannot use it either.

@@ -1,0 +1,8 @@
+body { font-family: sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; vertical-align: top; }
+th { width: 18rem; }
+td { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
+.error { color: #8b0000; }
+button { font-size: 1rem; padding: 0.4rem 1rem; cursor: pointer; }
+#members-only { margin-top: 2rem; padding: 1rem; border: 1px dashed #999; }

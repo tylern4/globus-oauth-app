@@ -1,26 +1,18 @@
-FROM python:3.13-slim-bookworm
-
-COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
+FROM node:24-alpine
 
 WORKDIR /app
 
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    HOST=0.0.0.0 \
+ENV HOST=0.0.0.0 \
     PORT=8000
 
-COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev
+COPY package.json server.js setup.js start.sh \
+     index.html app.js style.css \
+     .env.example README.md ./
 
-COPY app.py setup_env.py ./
-COPY .env.example ./
-
-RUN useradd --create-home --uid 1000 appuser \
-    && chown -R appuser:appuser /app
-USER appuser
-
-ENV PATH="/app/.venv/bin:$PATH"
+RUN chmod +x start.sh \
+    && chown -R node:node /app
+USER node
 
 EXPOSE 8000
 
-CMD ["python", "app.py"]
+CMD ["node", "server.js"]
