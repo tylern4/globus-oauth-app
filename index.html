@@ -3,45 +3,78 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Globus login</title>
   <link rel="stylesheet" href="/style.css">
+  <!-- Applies the saved theme before the page paints (no flash). -->
+  <script src="/theme.js"></script>
 </head>
 <body>
-  <h1>Globus login</h1>
+  <main class="page">
+    <header class="masthead">
+      <div class="masthead-text">
+        <h1>Globus login</h1>
+        <p class="subtitle">See what Globus says about you</p>
+      </div>
+      <button id="theme-toggle" type="button"
+              aria-label="Switch between light and dark theme" aria-pressed="false">
+        <svg class="icon sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="5"/>
+          <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+        <svg class="icon moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+      </button>
+    </header>
 
-  <p id="error" class="error" hidden></p>
+    <section class="card">
+      <p id="error" class="error" hidden></p>
 
-  <!-- Shown when .env has no client ID yet. -->
-  <div id="not-configured" hidden>
-    <p>This app has no Globus client configured.</p>
-    <p>Run <code>./start.sh</code> (or <code>node setup.js</code>), then reload this page.</p>
-  </div>
+      <!-- Shown when .env has no client ID yet. -->
+      <div id="not-configured" hidden>
+        <p>This app has no Globus client configured.</p>
+        <p>Run <code>./start.sh</code> (or <code>node setup.js</code>), then reload this page.</p>
+      </div>
 
-  <!-- Shown when nobody is logged in. -->
-  <div id="signed-out" hidden>
-    <p><button id="sign-in" type="button">Log in with Globus</button></p>
-    <p id="identity-provider-note" hidden>
-      Login is restricted to the <strong></strong> identity provider.
-    </p>
-  </div>
+      <!-- Shown when nobody is logged in. -->
+      <div id="signed-out" hidden>
+        <p><button id="sign-in" type="button">Log in with Globus</button></p>
+        <p id="identity-provider-note" hidden>
+          Login is restricted to the <strong></strong> identity provider.
+        </p>
+      </div>
 
-  <!-- Shown when logged in: the claims table and a members-only example. -->
-  <div id="signed-in" hidden>
-    <p>Logged in as <strong id="display-name"></strong>.</p>
-    <table>
-      <tbody id="claims"></tbody>
-    </table>
+      <!-- Shown when logged in: the claims table and a members-only example. -->
+      <div id="signed-in" hidden>
+        <p>Logged in as <strong id="display-name"></strong>.</p>
+        <table>
+          <tbody id="claims"></tbody>
+        </table>
 
-    <!-- The client-side version of the Python app's /private page: only
-         rendered for logged-in users. See "Adapt it to your app" in the
-         README for what client-side gating can and cannot do. -->
-    <section id="members-only">
-      <h2>Members only</h2>
-      <p>Hello, <span id="member-name"></span>! Only logged-in users can see this section.</p>
+        <!-- The client-side version of the Python app's /private page: only
+             rendered for logged-in users. See "Adapt it to your app" in the
+             README for what client-side gating can and cannot do. -->
+        <section id="members-only">
+          <h2>Members only</h2>
+          <p>Hello, <span id="member-name"></span>! Only logged-in users can see this section.</p>
+        </section>
+
+        <p><button id="sign-out" type="button">Log out</button></p>
+      </div>
     </section>
 
-    <p><button id="sign-out" type="button">Log out</button></p>
-  </div>
+    <footer class="footnote">
+      Login runs in your browser with the Globus JavaScript SDK &mdash; no client secret anywhere.
+    </footer>
+  </main>
 
   <noscript><p class="error">This app needs JavaScript for the OAuth login.</p></noscript>
 

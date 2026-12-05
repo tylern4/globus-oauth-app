@@ -6,7 +6,7 @@ ENV HOST=0.0.0.0 \
     PORT=8000
 
 COPY package.json server.js setup.js start.sh \
-     index.html app.js style.css \
+     index.html app.js theme.js style.css \
      .env.example README.md ./
 
 RUN chmod +x start.sh \

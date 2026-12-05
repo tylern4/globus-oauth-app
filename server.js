@@ -125,6 +125,7 @@ const STATIC_FILES = {
   "/": "index.html",
   "/index.html": "index.html",
   "/app.js": "app.js",
+  "/theme.js": "theme.js",
   "/style.css": "style.css",
 };
 

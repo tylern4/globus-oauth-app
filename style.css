@@ -1,8 +1,292 @@
-body { font-family: sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
-table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
-th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; vertical-align: top; }
-th { width: 18rem; }
-td { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
-.error { color: #8b0000; }
-button { font-size: 1rem; padding: 0.4rem 1rem; cursor: pointer; }
-#members-only { margin-top: 2rem; padding: 1rem; border: 1px dashed #999; }
+/* -----------------------------------------------------------------------
+   Light and dark themes, driven by CSS custom properties.
+
+   By default the page follows the system setting (prefers-color-scheme).
+   theme.js sets data-theme="light" or "dark" on <html> when the visitor
+   picks a side with the toggle, and that choice wins over the system.
+   ----------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+
+  --page-bg: #f2f4f8;
+  --card-bg: #ffffff;
+  --card-border: #e4e8ee;
+  --card-shadow: 0 1px 2px rgba(23, 32, 38, 0.06), 0 8px 24px rgba(23, 32, 38, 0.06);
+  --text: #182026;
+  --muted: #5f6d7a;
+  --line: #eceff3;
+  --row-hover: #f5f7fa;
+  --accent: #1f6feb;
+  --accent-hover: #1a5fd0;
+  --accent-contrast: #ffffff;
+  --focus-ring: rgba(31, 111, 235, 0.35);
+  --callout-bg: #f0f5ff;
+  --callout-border: #d5e2fb;
+  --danger-text: #b42318;
+  --danger-bg: #fef3f2;
+  --danger-border: #fecdca;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --page-bg: #0d1117;
+  --card-bg: #161b22;
+  --card-border: #2a3038;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --text: #e6edf3;
+  --muted: #97a1ad;
+  --line: #232932;
+  --row-hover: #1d232c;
+  --accent: #4493f8;
+  --accent-hover: #63a5f9;
+  --accent-contrast: #0d1117;
+  --focus-ring: rgba(68, 147, 248, 0.45);
+  --callout-bg: #12233b;
+  --callout-border: #24406b;
+  --danger-text: #ff9b8f;
+  --danger-bg: #331a17;
+  --danger-border: #6b2b25;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --page-bg: #0d1117;
+    --card-bg: #161b22;
+    --card-border: #2a3038;
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --text: #e6edf3;
+    --muted: #97a1ad;
+    --line: #232932;
+    --row-hover: #1d232c;
+    --accent: #4493f8;
+    --accent-hover: #63a5f9;
+    --accent-contrast: #0d1117;
+    --focus-ring: rgba(68, 147, 248, 0.45);
+    --callout-bg: #12233b;
+    --callout-border: #24406b;
+    --danger-text: #ff9b8f;
+    --danger-bg: #331a17;
+    --danger-border: #6b2b25;
+  }
+}
+
+/* -----------------------------------------------------------------------
+   Base
+   ----------------------------------------------------------------------- */
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  background: var(--page-bg);
+  color: var(--text);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+p { margin: 0.5rem 0; }
+
+code {
+  background: var(--row-hover);
+  border: 1px solid var(--card-border);
+  border-radius: 5px;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.85em;
+}
+
+/* -----------------------------------------------------------------------
+   Layout
+   ----------------------------------------------------------------------- */
+
+.page {
+  max-width: 60rem;
+  margin: 2.5rem auto 2rem;
+  padding: 0 1rem;
+}
+
+.masthead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.45rem;
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
+  padding: 1.5rem 1.75rem;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.footnote {
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 1.5rem;
+}
+
+/* -----------------------------------------------------------------------
+   Buttons
+   ----------------------------------------------------------------------- */
+
+button {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.95rem;
+  padding: 0.55rem 1.1rem;
+  cursor: pointer;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, transform 0.05s ease;
+}
+
+button:hover { background: var(--accent-hover); }
+button:active { transform: translateY(1px); }
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+#sign-out {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--card-border);
+}
+#sign-out:hover { background: var(--row-hover); }
+
+#theme-toggle {
+  background: transparent;
+  color: var(--muted);
+  border-color: var(--card-border);
+  padding: 0.45rem;
+  display: inline-flex;
+  flex: none;
+}
+#theme-toggle:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.icon { width: 1.15rem; height: 1.15rem; display: block; }
+
+/* Show the icon for the theme you would switch to. */
+#theme-toggle .sun { display: none; }
+#theme-toggle .moon { display: block; }
+#theme-toggle[data-mode="dark"] .sun { display: block; }
+#theme-toggle[data-mode="dark"] .moon { display: none; }
+
+/* -----------------------------------------------------------------------
+   States
+   ----------------------------------------------------------------------- */
+
+.error {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin: 0;
+}
+
+#identity-provider-note { color: var(--muted); }
+
+/* -----------------------------------------------------------------------
+   Claims table
+   ----------------------------------------------------------------------- */
+
+table {
+  width: 100%;
+  margin-top: 1rem;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+
+th,
+td {
+  padding: 0.6rem 0.8rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+tbody tr:last-child th,
+tbody tr:last-child td { border-bottom: 0; }
+
+th {
+  width: 15rem;
+  font-weight: 500;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+td {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+tbody tr { transition: background-color 0.1s ease; }
+tbody tr:hover { background: var(--row-hover); }
+
+/* -----------------------------------------------------------------------
+   Members-only callout
+   ----------------------------------------------------------------------- */
+
+#members-only {
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  background: var(--callout-bg);
+  border: 1px solid var(--callout-border);
+  border-radius: 10px;
+}
+
+#members-only h2 { margin: 0 0 0.25rem; font-size: 1rem; }
+#members-only p { margin: 0; }
+#member-name { font-weight: 600; }
+
+/* -----------------------------------------------------------------------
+   Small screens and reduced motion
+   ----------------------------------------------------------------------- */
+
+@media (max-width: 40rem) {
+  .page { margin-top: 1.25rem; }
+  .card { padding: 1.1rem; }
+  th { width: 8.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
